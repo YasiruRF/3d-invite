@@ -279,9 +279,44 @@
   ].join("\r\n");
   $("#ics").href = URL.createObjectURL(new Blob([ics], { type: "text/calendar" }));
 
-  // Photo atlas order: 0-3 framed on the wall (far left .. far right), 4-11 panels over the horizon.
-  const PICS = ["detectx", "3mrc", "cvboost-team", "cvboost",
-    "3mrc-2", "cvboost-2", "detectx-2", "3mrc-3", "cvboost-3", "detectx-3", "cvboost-4", "3mrc-4"].map((s) => `img/${s}.jpg`);
+  // ---------- photos ----------
+  // Atlas order: 0-19 the memory wall, 20-27 panels over the horizon.
+  const PICS = [
+    "3mrc-5", "detectx-4", "cvboost-5", "3mrc-7", "detectx-5", "cvboost-6", "detectx-6", "3mrc-8", "cvboost-7", "detectx-7",
+    "cvboost-8", "3mrc-6", "detectx-8", "cvboost-9", "detectx-9", "cvboost-10", "detectx", "3mrc-2", "cvboost-3", "detectx-3",
+    "3mrc", "cvboost-team", "cvboost", "3mrc-3", "cvboost-2", "detectx-2", "3mrc-4", "cvboost-4",
+  ].map((s) => `img/${s}.jpg`);
+  const NW = 20, NS = 8, NB = 32; // wall prints, horizon panels, fairy-light bulbs
+
+  // Deterministic scatter so every visitor sees the same wall.
+  let seed = 7;
+  const rand = () => { seed = (seed + 0x6d2b79f5) | 0; let t = Math.imul(seed ^ (seed >>> 15), 1 | seed); t ^= t + Math.imul(t ^ (t >>> 7), 61 | t); return ((t ^ (t >>> 14)) >>> 0) / 4294967296; };
+  const jit = (a) => (rand() * 2 - 1) * a;
+  // wall prints: per print vec4(x, y, z layer, rotation) + vec4(half w, half h, border, atlas index)
+  const wallP = [], wallS = [];
+  const slots = [];
+  for (const side of [-1, 1]) {
+    for (const r of [2.0, 1.5, 1.0]) for (const cx of [1.2, 1.82, 2.44]) slots.push([side * cx, r]);
+    slots.push([side * 1.5, 1.72], [side * 2.1, 1.22]); // two extras per side overlap their neighbours
+  }
+  slots.forEach(([x, y], i) => {
+    const ar = [1.5, 1.5, 1.5, 1, 0.78][(rand() * 5) | 0]; // mostly landscape, some square and portrait
+    const hw = (ar < 1 ? 0.18 : 0.23) + rand() * 0.07;
+    const border = rand() < 0.65 ? 0.016 : 0;
+    wallP.push(x + jit(0.12), y + jit(0.1), 0.006 + i * 0.0045, jit(0.16));
+    wallS.push(hw, hw / ar, border, i);
+  });
+  // horizon panels: loose drift either side of the card, no grid
+  const skyP = [-1.85, 2.15, -8.6, -0.09, -4.0, 2.55, -10.8, 0.07, -2.25, 1.05, -9.2, 0.05, -4.5, 0.95, -11.6, -0.06,
+                2.3, 2.3, -10.2, 0.08, 3.35, 1.95, -8.2, -0.07, 2.4, 0.8, -11.2, -0.04, 3.95, 0.95, -9.6, 0.1];
+  const skyS = [];
+  [0.53, 0.68, 0.6, 0.74, 0.66, 0.5, 0.72, 0.6].forEach((hw, i) => skyS.push(hw, hw / 1.5, 0, 20 + i));
+  // fairy lights: two sagging strands draped across each half of the wall (8 bulbs each)
+  const bulbs = [];
+  for (const side of [-1, 1]) for (const [y, sag] of [[2.36, 0.24], [1.32, 0.18]]) for (let i = 0; i < 8; i++) {
+    const u = i / 7;
+    bulbs.push(side * (0.8 + u * 2.1), y - sag * Math.sin(Math.PI * u) + jit(0.02), 0.14);
+  }
 
   // ---------- state ----------
   const A0 = 0.26, A1 = 1.85, DUR = 3.4, CARD_AT = 2.5, INTRO = STILL || REDUCE ? 0 : 3;
@@ -320,14 +355,14 @@
   const cl = (x) => Math.min(1, Math.max(0, x));
   const mix = (a, b, k) => a + (b - a) * k;
   const ease = (x) => (x < 0.5 ? 4 * x * x * x : 1 - Math.pow(-2 * x + 2, 3) / 2);
-  // returns true while anything moves (renders at low res, blends samples as motion blur)
+  // returns true while anything moves (samples blend as motion blur instead of averaging)
   function pose(now) {
     const portrait = aspect < 0.8;
     const z0 = 4.3 * (portrait ? Math.sqrt(0.8 / aspect) : 1);
     const ly = portrait ? 0.72 : 0.98; // portrait: lift the door above the stacked text
-    const ti = INTRO ? (now - tLoad) / 1000 : 1e9;
+    const ti = !tLoad ? 0 : INTRO ? (now - tLoad) / 1000 : 1e9;
     const k0 = ease(cl(ti / (INTRO || 1)));
-    // intro: start wide on the photo wall (much wider on phones), dolly in while the shut door eases ajar
+    // intro: start wide on the memory wall (much wider on phones), dolly in while the shut door eases ajar
     let p = [0, mix(portrait ? 1.7 : 1.45, 1.25, k0), mix(z0 * (portrait ? 1.9 : 1.35), z0, k0)];
     let tg = [0, ly, 0], exp = 1.5;
     door = A0 * ease(cl((ti - 0.8) / 1.8)) + 0.12 * hoverV;
@@ -355,21 +390,20 @@
   uniform sampler2D uPrev, uPics;
   uniform vec2 uRes; uniform float uFrame, uW, uDoor, uTan, uPicsOn;
   uniform vec3 uCam, uFwd, uRight, uUp; uniform int uBounces;
+  uniform vec4 uWP[${NW}], uWS[${NW}], uSP[${NS}], uSS[${NS}];
+  uniform vec3 uB[${NB}];
   out vec4 o;
 
   const vec3 NAVY = vec3(.0021,.0103,.0423);
   const vec3 BLUE = vec3(0.,.2158,1.);
   const vec3 GOLD = vec3(1.,.552,.147);
+  const vec3 INK = vec3(.82,.89,1.);           // print border paper, tint of the blue
+  const vec3 BULB = vec3(1.,.74,.42);          // warm fairy-light colour
+  const float BI = .08, BR = .013;            // bulb intensity, radius
   const vec3 SUN = vec3(0.,.0698,-.9976);
-  const vec3 SPOT = vec3(1.,.82,.62)*2.4;   // warm gallery light
   const float HW=.5, HH=2.1, FW=.58, FH=2.18, FD=.07, PI=3.14159265, CLAMP=8.;
   const vec3 HINGE = vec3(-.5,0.,0.);
-  const vec2 PH = vec2(.31,.21), SH = vec2(.6,.4); // wall frame / horizon panel half sizes (3:2)
-  const vec3 WALLP[4] = vec3[4](vec3(-1.95,1.42,0.), vec3(-1.2,1.42,0.), vec3(1.2,1.42,0.), vec3(1.95,1.42,0.));
-  // horizon panels (xyz, scale): a 2x2 grid each side of the card, mixed depths, scaled to read the same size
-  const vec4 SKYP[8] = vec4[8](vec4(-1.82,2.07,-8.4,.875), vec4(-3.93,2.37,-10.4,1.125), vec4(-2.08,1.1,-9.4,1.), vec4(-4.37,1.12,-11.4,1.25),
-                               vec4(2.34,2.22,-10.4,1.125), vec4(3.06,1.96,-8.4,.875), vec4(2.6,.95,-11.4,1.25), vec4(3.49,.97,-9.4,1.));
-  float CA, SA; int gPic; vec3 gPC; vec2 gSH;
+  float CA, SA; int gI; vec2 gLP;
 
   uint seed;
   float rnd(){ seed = seed*747796405u + 2891336453u; uint w = ((seed >> ((seed >> 28u) + 4u)) ^ seed) * 277803737u; return float((w >> 22u) ^ w) / 4294967295.; }
@@ -384,8 +418,21 @@
     if(tn>tf || tn<1e-4 || tn>=t) return false;
     t=tn; n=-s*vec3(equal(mn,vec3(tn))); return true;
   }
+  float aabb(vec3 ro, vec3 ird, vec3 lo, vec3 hi){
+    vec3 a=(lo-ro)*ird, b=(hi-ro)*ird, mn=min(a,b), mx=max(a,b);
+    float tn=max(max(mn.x,mn.y),mn.z), tf=min(min(mx.x,mx.y),mx.z);
+    return (tn<=tf && tf>0.) ? max(tn,0.) : 1e9;
+  }
+  // thin photo card rotated about z: P = (centre, rotation), S = (half size, ., .), depth th
+  bool card(vec3 ro, vec3 rd, vec4 P, vec4 S, float th, inout float t, inout vec3 n){
+    float c=cos(P.w), s=sin(P.w);
+    vec3 o=ro-P.xyz, lo=vec3(c*o.x+s*o.y, -s*o.x+c*o.y, o.z), ld=vec3(c*rd.x+s*rd.y, -s*rd.x+c*rd.y, rd.z);
+    vec3 ls=sgn(ld), lird=ls/max(abs(ld),vec3(1e-7)), ln; float t1=t;
+    if(!box(lo,lird,ls,-vec3(S.xy,th),vec3(S.xy,th),t1,ln)) return false;
+    t=t1; n=vec3(c*ln.x-s*ln.y, s*ln.x+c*ln.y, ln.z); gLP=(lo+ld*t1).xy; return true;
+  }
 
-  // 0 miss, 1 floor, 2 wall, 3 frame, 4 door leaf, 5 gold handle, 6 wall photo, 7 horizon panel
+  // 0 miss, 1 floor, 2 wall, 3 frame, 4 door leaf, 5 gold handle, 6 wall print, 7 horizon panel, 8 bulb
   int trace(vec3 ro, vec3 rd, out float t, out vec3 n){
     t=1e9; n=vec3(0,1,0); int m=0;
     if(rd.y<0.){ float k=-ro.y/rd.y; if(k>1e-4){ t=k; m=1; } }
@@ -397,8 +444,16 @@
     if(box(ro,ird,s,vec3(-FW,0,-FD),vec3(-HW,FH,FD),t,n)) m=3;
     if(box(ro,ird,s,vec3(HW,0,-FD),vec3(FW,FH,FD),t,n)) m=3;
     if(box(ro,ird,s,vec3(-HW,HH,-FD),vec3(HW,FH,FD),t,n)) m=3;
-    for(int i=0;i<4;i++){ vec3 c=WALLP[i]; if(box(ro,ird,s,c-vec3(PH,0.),c+vec3(PH,.035),t,n)){ m=6; gPic=i; gPC=c; } }
-    for(int i=0;i<8;i++){ vec3 c=SKYP[i].xyz; vec2 h=SH*SKYP[i].w; if(box(ro,ird,s,c-vec3(h,.02),c+vec3(h,.02),t,n)){ m=7; gPic=4+i; gPC=c; gSH=h; } }
+    // memory wall + fairy lights: one bounding box per side so rays that miss skip the loops
+    if(ro.z>-.05) if(aabb(ro,ird,vec3(-3.1,.5,0.),vec3(-.6,2.6,.2))<t || aabb(ro,ird,vec3(.6,.5,0.),vec3(3.1,2.6,.2))<t){
+      for(int i=0;i<${NW};i++) if(card(ro,rd,uWP[i],uWS[i],.002,t,n)){ m=6; gI=i; }
+      for(int i=0;i<${NB};i++){
+        vec3 oc=ro-uB[i]; float b=dot(oc,rd), c=dot(oc,oc)-BR*BR, h=b*b-c;
+        if(h>0.){ float k=-b-sqrt(h); if(k>1e-4 && k<t){ t=k; n=normalize(oc+rd*k); m=8; } }
+      }
+    }
+    if(rd.z<0. || ro.z<0.)
+      for(int i=0;i<${NS};i++) if(card(ro,rd,uSP[i],uSS[i],.02,t,n)){ m=7; gI=i; }
     vec3 lo=toL(ro-HINGE), ld=toL(rd), ls=sgn(ld), lird=ls/max(abs(ld),vec3(1e-7)), ln=vec3(0); int lm=0;
     if(box(lo,lird,ls,vec3(.012,.008,-.045),vec3(.988,2.09,0.),t,ln)) lm=4;
     if(box(lo,lird,ls,vec3(.13,1.2,0.),vec3(.87,1.96,.008),t,ln)) lm=4;
@@ -410,9 +465,12 @@
     return m;
   }
 
-  // atlas: 4 x 3 cells of 512x340 in a 2048x1024 sRGB texture (uploaded flipped)
-  vec3 photo(int i, vec2 uv){
-    vec2 a = vec2((float(i%4)+uv.x)*.25, 1.-(float(i/4)+1.-uv.y)*(340./1024.));
+  // atlas: 5 x 7 cells of 409x272 in a 2048x2048 sRGB texture (uploaded flipped).
+  // uv is centre-cropped to the print's aspect so square / portrait prints are not stretched.
+  vec3 photo(float idx, vec2 uv, float ar){
+    uv -= .5; if(ar<1.5) uv.x *= ar/1.5; else uv.y *= 1.5/ar; uv += .5;
+    int i=int(idx+.5);
+    vec2 a = vec2((float(i%5)+uv.x)*(409./2048.), 1.-(float(i/5)+1.-uv.y)*(272./2048.));
     return mix(vec3(.04,.06,.1), textureLod(uPics,a,1.).rgb, uPicsOn);
   }
 
@@ -443,20 +501,19 @@
     if(t<dist-1e-3) return vec3(0);
     return sky(d)*cs*cl/d2*(2.*HW*HH)/PI;
   }
-  // one of the four gallery spotlights above the wall photos (point lights, picked at random)
-  vec3 spot(vec3 p, vec3 n){
-    int i=min(int(rnd()*4.),3);
-    vec3 c=WALLP[i], lp=vec3(c.x,2.2,.6);
+  // one fairy-light bulb picked at random, treated as a point light
+  vec3 bulb(vec3 p, vec3 n){
+    vec3 lp=uB[min(int(rnd()*${NB}.),${NB - 1})];
     vec3 d=lp-p; float d2=dot(d,d), dist=sqrt(d2); d/=dist;
-    float cs=dot(n,d), cone=smoothstep(.87,.96,dot(-d,normalize(c-lp)));
-    if(cs<=0. || cone<=0.) return vec3(0);
+    float cs=dot(n,d);
+    if(cs<=0.) return vec3(0);
     float t; vec3 nn; trace(p, d, t, nn);
-    if(t<dist-1e-3) return vec3(0);
-    return SPOT*cone*cs/d2*4./PI;
+    if(t<dist-BR*2.) return vec3(0);
+    return BULB*BI*${NB}.*cs/max(d2,.01)/PI;
   }
 
   vec3 radiance(vec3 ro, vec3 rd){
-    vec3 L=vec3(0), T=vec3(1); bool neeDone=false;
+    vec3 L=vec3(0), T=vec3(1); bool neeDone=false, emit=true;
     for(int b=0; b<4; b++){
       if(b>uBounces) break;
       float t; vec3 n; int m=trace(ro,rd,t,n);
@@ -464,18 +521,21 @@
         vec3 e = rd.z<0. ? (neeDone ? vec3(0) : sky(rd)) : amb(rd);
         vec3 c=T*e; L += b>0 ? min(c,vec3(CLAMP)) : c; break;
       }
+      // bulbs are sampled directly after diffuse bounces, so only count them when seen directly or in a reflection
+      if(m==8){ if(emit) L += T*BULB*14.; break; }
       vec3 p=ro+rd*t;
       if(dot(n,rd)>0.) n=-n;
       vec3 alb; float f0=.04, rough=0.; bool metal=false;
       if(m==7){
+        vec4 S=uSS[gI];
         // horizon panels glow like lightboxes, so they read cleanly against the bright sky
-        if(n.z>.5){ vec3 c=T*photo(gPic,(p.xy-gPC.xy)/gSH*.5+.5)*1.8; L += b>0 ? min(c,vec3(CLAMP)) : c; break; }
+        if(n.z>.5){ vec3 c=T*photo(S.w,gLP/S.xy*.5+.5,1.5)*1.8; L += b>0 ? min(c,vec3(CLAMP)) : c; break; }
         alb=vec3(.03,.05,.1); f0=0.;
       }
       else if(m==6){
-        vec2 lp=p.xy-gPC.xy, ih=PH-.025;
-        if(n.z>.5 && abs(lp.x)<ih.x && abs(lp.y)<ih.y){ alb=photo(gPic,lp/ih*.5+.5)*.9; f0=.02; rough=.25; }
-        else { alb=GOLD*.55; metal=true; rough=.35; }
+        vec4 S=uWS[gI]; vec2 ih=S.xy-S.z;
+        if(n.z>.5 && abs(gLP.x)<ih.x && abs(gLP.y)<ih.y){ alb=photo(S.w,gLP/ih*.5+.5,ih.x/ih.y)*.9; f0=.03; rough=.3; }
+        else alb=INK*.7;
       }
       else if(m==1){ alb=vec3(.10,.12,.16); rough=.05; }
       else if(m==2){ alb=vec3(.06,.08,.12); f0=0.; }
@@ -489,13 +549,13 @@
         vec3 j=vec3(rnd(),rnd(),rnd())*2.-1.;
         rd=normalize(reflect(rd,n)+rough*j);
         if(dot(rd,n)<0.) rd=reflect(rd,n);
-        neeDone=false;
+        neeDone=false; emit=true;
       } else {
         neeDone = p.z>1e-3;
         vec3 direct = neeDone ? nee(ro,n) : vec3(0);
-        if(ro.z>0.) direct += spot(ro,n);
+        if(ro.z>0.) direct += bulb(ro,n);
         L += min(T*alb*direct,vec3(CLAMP));
-        T*=alb; rd=cosDir(n);
+        T*=alb; rd=cosDir(n); emit=false;
       }
     }
     return L;
@@ -517,15 +577,21 @@
   uniform sampler2D uAcc; uniform float uExp; out vec4 o;
   void main(){ vec3 c=texelFetch(uAcc, ivec2(gl_FragCoord.xy*2.), 0).rgb*uExp; o=vec4(max(c-.8,0.),1.); }`;
 
+  // Upscale to the canvas with a contrast-adaptive sharpen (FSR1/RCAS-style idea, simplified):
+  // sharpen against the 4 neighbours, clamped to their range so it never rings or amplifies noise past them.
   const FS_FINAL = `#version 300 es
   precision highp float;
-  uniform sampler2D uAcc, uBloom; uniform vec2 uCanvas; uniform float uExp; out vec4 o;
+  uniform sampler2D uAcc, uBloom; uniform vec2 uCanvas, uTx; uniform float uExp, uSharp; out vec4 o;
   vec3 aces(vec3 x){ return clamp((x*(2.51*x+.03))/(x*(2.43*x+.59)+.14),0.,1.); }
+  vec3 tm(vec2 p){ return aces(texture(uAcc,p).rgb*uExp); }
   void main(){
     vec2 uv=gl_FragCoord.xy/uCanvas;
-    vec3 c=texture(uAcc,uv).rgb*uExp, b=vec3(0);
-    for(int i=1;i<5;i++) b+=textureLod(uBloom,uv,float(i)).rgb;
-    c=aces(c+b*.1);
+    vec3 c=tm(uv), a=tm(uv+vec2(uTx.x,0.)), b=tm(uv-vec2(uTx.x,0.)), d=tm(uv+vec2(0.,uTx.y)), e=tm(uv-vec2(0.,uTx.y));
+    vec3 mn=min(c,min(min(a,b),min(d,e))), mx=max(c,max(max(a,b),max(d,e)));
+    c=clamp(c+(c-(a+b+d+e)*.25)*uSharp*2.,mn,mx);
+    vec3 bl=vec3(0);
+    for(int i=1;i<5;i++) bl+=textureLod(uBloom,uv,float(i)).rgb;
+    c=1.-(1.-c)*(1.-aces(bl*.1));
     c*=mix(1.,.7,smoothstep(.35,1.15,length((uv-.5)*vec2(1.,.85))*1.4));
     c=pow(c,vec3(1./2.2));
     c+=(fract(sin(dot(gl_FragCoord.xy,vec2(12.9898,78.233)))*43758.5453)-.5)/255.;
@@ -541,13 +607,13 @@
 
     // weak-device tier: phones and low core/memory counts
     const LOW = !STILL && (matchMedia("(pointer:coarse)").matches || (navigator.hardwareConcurrency || 8) <= 4 || (navigator.deviceMemory || 8) <= 4);
-    // Sharpness: once the scene is still it renders at full canvas res (DPR up to 2, 1.5 on phones).
-    // Only while moving does it drop to rsMove of that, which adapts down if frames run slow.
+    // One render scale for the whole visit: measured once behind the fade-in, then locked,
+    // so the image never visibly switches resolution. The sharpen pass recovers crispness.
     const DPR = STILL ? 1 : Math.min(devicePixelRatio || 1, LOW ? 1.5 : 2);
-    const FLOOR = LOW ? 0.25 : 0.35;
+    const FLOOR = LOW ? 0.3 : 0.4;
     const TARGET = STILL ? +(Q.get("spp") || 256) : LOW ? 64 : 160;
     const BOUNCES = LOW ? 1 : 2;
-    let rsMove = LOW ? 0.4 : 0.55, hi = !INTRO;
+    let rs = STILL ? 1 : LOW ? 0.6 : 0.8, locked = STILL;
 
     function program(fs) {
       const p = gl.createProgram();
@@ -565,6 +631,14 @@
     let P;
     try { P = { trace: program(FS_TRACE), bright: program(FS_BRIGHT), fin: program(FS_FINAL) }; }
     catch (e) { console.error(e); return false; }
+
+    // static scene data, uploaded once
+    gl.useProgram(P.trace.p);
+    gl.uniform4fv(P.trace.u("uWP"), wallP);
+    gl.uniform4fv(P.trace.u("uWS"), wallS);
+    gl.uniform4fv(P.trace.u("uSP"), skyP);
+    gl.uniform4fv(P.trace.u("uSS"), skyS);
+    gl.uniform3fv(P.trace.u("uB"), bulbs);
 
     gl.bindVertexArray(gl.createVertexArray());
     gl.bindBuffer(gl.ARRAY_BUFFER, gl.createBuffer());
@@ -595,11 +669,11 @@
     Promise.all(PICS.map((src) => new Promise((ok, no) => { const im = new Image(); im.onload = () => ok(im); im.onerror = no; im.src = src; })))
       .then((ims) => {
         const c = document.createElement("canvas");
-        c.width = 2048; c.height = 1024;
+        c.width = c.height = 2048;
         const x = c.getContext("2d");
         ims.forEach((im, i) => {
-          const s = Math.max(512 / im.width, 340 / im.height), sw = 512 / s, sh = 340 / s;
-          x.drawImage(im, (im.width - sw) / 2, (im.height - sh) / 2, sw, sh, (i % 4) * 512, ((i / 4) | 0) * 340, 512, 340);
+          const s = Math.max(409 / im.width, 272 / im.height), sw = 409 / s, sh = 272 / s;
+          x.drawImage(im, (im.width - sw) / 2, (im.height - sh) / 2, sw, sh, (i % 5) * 409, ((i / 5) | 0) * 272, 409, 272);
         });
         gl.bindTexture(T2D, pics);
         gl.pixelStorei(gl.UNPACK_FLIP_Y_WEBGL, true);
@@ -614,31 +688,21 @@
       .catch((e) => console.warn("photos unavailable", e));
 
     let CW, CH, W, H, acc = [], bloom = null, cur = 0;
-    // carry: upscale the current image into the new buffers so a res switch never flashes to noise
-    function allocate(carry) {
-      const old = acc, oc = cur, ob = bloom;
+    function allocate() {
+      for (const r of [...acc, bloom]) if (r) { gl.deleteTexture(r.t); gl.deleteFramebuffer(r.fb); }
       CW = canvas.width = Math.max(2, Math.floor(innerWidth * DPR));
       CH = canvas.height = Math.max(2, Math.floor(innerHeight * DPR));
-      const s = hi ? 1 : rsMove;
-      W = Math.max(2, Math.floor(CW * s));
-      H = Math.max(2, Math.floor(CH * s));
+      W = Math.max(2, Math.floor(CW * rs));
+      H = Math.max(2, Math.floor(CH * rs));
       aspect = W / H;
       const f = LIN ? gl.LINEAR : gl.NEAREST;
       acc = [0, 1].map(() => texture(W, H, gl.RGBA32F, 1, f, f));
       const bw = Math.max(1, W >> 1), bh = Math.max(1, H >> 1);
       bloom = texture(bw, bh, gl.RGBA16F, Math.floor(Math.log2(Math.max(bw, bh))) + 1, gl.LINEAR_MIPMAP_LINEAR, gl.LINEAR);
-      cur = 0;
-      if (carry && old.length) {
-        gl.bindFramebuffer(gl.READ_FRAMEBUFFER, old[oc].fb);
-        gl.bindFramebuffer(gl.DRAW_FRAMEBUFFER, acc[0].fb);
-        gl.blitFramebuffer(0, 0, old[oc].w, old[oc].h, 0, 0, W, H, gl.COLOR_BUFFER_BIT, f);
-        n = 2;
-      } else n = 0;
-      for (const r of [...old, ob]) if (r) { gl.deleteTexture(r.t); gl.deleteFramebuffer(r.fb); }
+      cur = 0; n = 0;
     }
-    const setRes = (want) => { if (want !== hi) { hi = want; allocate(true); } };
 
-    function render(w) {
+    function render(w, sharp) {
       const f = cam.p, tg = cam.t;
       let fw = [tg[0] - f[0], tg[1] - f[1], tg[2] - f[2]];
       const l = Math.hypot(...fw); fw = fw.map((v) => v / l);
@@ -688,43 +752,51 @@
       gl.uniform1i(T.u("uAcc"), 0);
       gl.uniform1i(T.u("uBloom"), 1);
       gl.uniform2f(T.u("uCanvas"), CW, CH);
+      gl.uniform2f(T.u("uTx"), 1 / W, 1 / H);
       gl.uniform1f(T.u("uExp"), cam.exp);
+      gl.uniform1f(T.u("uSharp"), sharp);
       gl.drawArrays(gl.TRIANGLE_STRIP, 0, 4);
     }
 
-    // adaptive motion resolution: drop while frames run slow, never climb back (no oscillation)
-    let lastT = 0, slow = 0, count = 0;
+    // Benchmark while the canvas is still invisible: median frame time of 10 frames,
+    // step the scale down until it holds ~30 fps (max 4 steps), then lock it and fade in.
+    let lastT = 0, times = [], steps = 0, wasMoving = false;
+    function bench(dt) {
+      if (dt) times.push(dt);
+      if (times.length < 10) return;
+      times.sort((a, b) => a - b);
+      if (times[5] > 0.034 && rs > FLOOR && steps < 4) { rs = Math.max(FLOOR, rs * 0.8); steps++; allocate(); times = []; return; }
+      locked = true;
+      tLoad = performance.now();
+      body.classList.add("ready");
+    }
     function frame(now) {
       raf = 0;
-      const dt = lastT ? Math.min(0.1, (now - lastT) / 1000) : 0;
+      const dt = lastT ? Math.min(0.2, (now - lastT) / 1000) : 0;
       lastT = now;
-      hoverV += (hover - hoverV) * (1 - Math.exp(-dt * 5));
-      const moving = pose(now);
-      setRes(!moving);
-      // moving: exponential blend (reads as motion blur); still: running average converges
-      render(moving ? 0.35 : 1 / (n + 1));
+      if (!locked) bench(dt);
+      hoverV += (hover - hoverV) * (1 - Math.exp(-Math.min(dt, 0.1) * 5));
+      const moving = !locked || pose(now);
+      if (wasMoving && !moving) n = 0; // start the still image clean: no motion trails averaged in
+      wasMoving = moving;
+      // moving: exponential blend (reads as motion blur); still: running average converges.
+      // Sharpening ramps in with the sample count so it never amplifies fresh noise.
+      render(moving ? 0.35 : 1 / (n + 1), moving ? 0.1 : Math.min(0.55, 0.03 * n));
       n = moving ? 2 : n + 1;
-      if (moving && !STILL) {
-        count++; if (dt > 0.045) slow++;
-        if (count >= 20) {
-          if (slow > 12 && rsMove > FLOOR) { rsMove = Math.max(FLOOR, rsMove * 0.8); allocate(false); }
-          count = slow = 0;
-        }
-      }
       if (moving || n < TARGET) raf = requestAnimationFrame(frame);
       else { lastT = 0; if (STILL) document.title = "ready"; }
     }
     kick = () => { if (!raf) raf = requestAnimationFrame(frame); };
 
-    allocate(false);
-    tLoad = performance.now();
-    addEventListener("resize", () => { allocate(false); kick(); });
+    allocate();
+    if (STILL) { tLoad = performance.now(); body.classList.add("ready"); }
+    pose(performance.now());
+    addEventListener("resize", () => { allocate(); kick(); });
     canvas.addEventListener("webglcontextlost", (e) => { e.preventDefault(); body.classList.add("nogl"); });
     return true;
   }
 
-  if (!init()) { gl = null; body.classList.add("nogl"); }
-  requestAnimationFrame(() => body.classList.add("ready"));
+  if (!init()) { gl = null; body.classList.add("nogl", "ready"); }
   kick();
 })();
 </script>

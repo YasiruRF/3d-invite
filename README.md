@@ -11,3 +11,7 @@
   - It runs Chrome with ANGLE on **Vulkan**. The shader is too large for the default Direct3D backend's compiler, which drops the WebGL context.
   - It forces the discrete GPU. If the log says "Intel", the render is on the integrated GPU and will be slow.
 - **Photos:** `img/` holds photos from the ieeeofcuc.com galleries (3MRC, CVBoost, DetectX).
+
+## Audio credits
+- Music: "Heroic Age" by Kevin MacLeod (incompetech.com), licensed under CC BY 4.0.
+- Door creak / open SFX: synthesized with ffmpeg (original).

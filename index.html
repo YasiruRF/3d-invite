@@ -120,6 +120,10 @@
     transition: opacity 1.1s ease, visibility 0s 1.1s;
   }
   body.show .card-wrap { opacity: 1; visibility: visible; transition: opacity 1.1s ease; }
+  /* phones: a live blur over the WebGL canvas stutters, so the card is a solid panel there */
+  @media (pointer: coarse) {
+    .card { -webkit-backdrop-filter: none !important; backdrop-filter: none !important; background: rgb(7 26 58 / 0.92) !important; }
+  }
   .card {
     margin: auto; width: min(100%, 620px);
     padding: clamp(28px, 5vw, 52px);
@@ -358,7 +362,10 @@ async function main() {
   // weak-device tier: phones and low core/memory counts
   let raf = 0, lastT = 0, frames = 0, slow = 0, drops = 0;
   const LOW = matchMedia("(pointer: coarse)").matches || (navigator.hardwareConcurrency || 8) <= 4 || (navigator.deviceMemory || 8) <= 4;
-  let pr = Math.min(devicePixelRatio || 1, 2);
+  // phone tier: touch screens only. Every phone-specific setting lives in M; desktop paths are unchanged.
+  const MOBILE = matchMedia("(pointer: coarse)").matches;
+  const M = { prMax: 1.5, samples: 0, floorRS: 0.25, bloomScale: 0.5, adaptN: 20, maxDrops: 3 };
+  let pr = Math.min(devicePixelRatio || 1, MOBILE ? M.prMax : 2);
 
   const renderer = new THREE.WebGLRenderer({ canvas, antialias: false, alpha: false, powerPreference: "high-performance" });
   renderer.toneMapping = THREE.NoToneMapping;
@@ -419,7 +426,7 @@ async function main() {
   const sc = (a, k) => a.map((x) => x * k);
   const FLOOR = [0.10, 0.12, 0.16], WALL1 = [0.06, 0.08, 0.12], WALL2 = [0.09, 0.11, 0.17];
   const FRAME = sc([0.05, 0.07, 0.11], 1.6), LEAF = [0.04, 0.065, 0.13], PAPER = sc([0.82, 0.89, 1], 0.7), PHOTO = [0.9, 0.9, 0.9];
-  const CEIL = [0.09, 0.13, 0.26], BULB = sc([1, 0.74, 0.42], 6); // white-hot after tone mapping; brighter only makes bloom blocky
+  const CEIL = [0.135, 0.195, 0.39], BULB = sc([1, 0.74, 0.42], 6); // white-hot after tone mapping; brighter only makes bloom blocky
 
   // ---------- photo atlas: 5 x 7 cells, sharper on desktop ----------
   const [CW, CH] = LOW ? [512, 340] : [768, 512];
@@ -568,7 +575,7 @@ async function main() {
 
   // ---------- post: bloom, then exposure, ACES, vignette, gamma, dither (as the path tracer did) ----------
   const camera = new THREE.PerspectiveCamera(36, 1, 0.05, 120);
-  const target = new THREE.WebGLRenderTarget(2, 2, { type: THREE.HalfFloatType, samples: LOW ? 2 : 4, stencilBuffer: true });
+  const target = new THREE.WebGLRenderTarget(2, 2, { type: THREE.HalfFloatType, samples: MOBILE ? M.samples : LOW ? 2 : 4, stencilBuffer: true });
   const composer = new EffectComposer(renderer, target);
   composer.addPass(new RenderPass(scene, camera));
   const bloom = new UnrealBloomPass(new THREE.Vector2(2, 2), 0.3, 0, 0.45);
@@ -597,7 +604,8 @@ async function main() {
     renderer.setSize(w, h, false);
     composer.setPixelRatio(pr);
     composer.setSize(w, h);
-    const rs = LOW ? 0.4 : 0.5;
+    if (MOBILE) bloom.setSize(Math.round(w * pr * M.bloomScale), Math.round(h * pr * M.bloomScale));
+    const rs = MOBILE ? M.floorRS : LOW ? 0.4 : 0.5;
     floor.getRenderTarget().setSize(Math.max(2, Math.round(w * pr * rs)), Math.max(2, Math.round(h * pr * rs)));
     camera.aspect = aspect;
     camera.fov = aspect < 0.8 ? 40 : 36;
@@ -703,8 +711,9 @@ async function main() {
     // adaptive sharpness: if frames run slow while moving, step the pixel ratio down (at most twice)
     if (moving && dt && !STILL) {
       frames++; if (dt > 0.026) slow++;
-      if (frames >= 40) {
-        if (slow > 24 && drops < 2 && pr > 1) { pr = Math.max(1, pr * 0.75); drops++; resize(); }
+      const N = MOBILE ? M.adaptN : 40;
+      if (frames >= N) {
+        if (slow > N * 0.6 && drops < (MOBILE ? M.maxDrops : 2) && pr > 1) { pr = Math.max(1, pr * 0.75); drops++; resize(); }
         frames = slow = 0;
       }
     }
@@ -713,7 +722,11 @@ async function main() {
   }
   function kick() { if (!raf) raf = requestAnimationFrame(frame); }
 
-  addEventListener("resize", resize);
+  if (MOBILE) {
+    // the address bar showing/hiding fires height-only resizes: ignore those, debounce the rest
+    let rw = innerWidth, rt = 0;
+    addEventListener("resize", () => { if (innerWidth === rw) return; rw = innerWidth; clearTimeout(rt); rt = setTimeout(resize, 150); });
+  } else addEventListener("resize", resize);
   resize();
   AGM.kick = kick;
   AGM.onOpen = () => {

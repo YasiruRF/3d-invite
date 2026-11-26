@@ -30,7 +30,7 @@ const vec3 GOLD = vec3(1.,.552,.147);
 const vec3 INK = vec3(.82,.89,1.);
 const vec3 SPOT = vec3(1.,.82,.62)*2.4;
 const vec3 BULB = vec3(1.,.74,.42);
-const vec3 CEIL = vec3(.09,.13,.26);
+const vec3 CEIL = vec3(.135,.195,.39);
 const float BI = .11, BR = ${S.BR};
 const float HW=${S.HW}, HH=${S.HH}, FW=${S.FW}, FH=${S.FH}, FD=${S.FD}, PI=3.14159265, CLAMP=8.;
 const float BZ=${S.BZ}, SX=${S.SX}, CY=${S.CY}.;
@@ -164,7 +164,7 @@ vec3 bulb(vec3 p, vec3 n, int a, int c){
   if(cs<=0.) return vec3(0);
   float t; vec3 nn; trace(p, d, t, nn);
   if(t<dist-BR*2.) return vec3(0);
-  return BULB*BI*float(c)*cs/max(d2,.01)/PI;
+  return BULB*BI*float(c)*cs/max(d2,.001)/PI;
 }
 vec3 direct(vec3 ro, vec3 n){
   return ro.z>0. ? portal(ro,n) + spot(ro,n) + bulb(ro,n,40,14)

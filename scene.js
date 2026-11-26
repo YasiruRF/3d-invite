@@ -28,7 +28,7 @@ export const memP = [], memS = [];
   slots.forEach(([x, y], i) => {
     const ar = [1.5, 1.5, 1.5, 1, 0.78][(rand() * 5) | 0];
     const hw = (ar < 1 ? 0.22 : 0.28) + rand() * 0.08;
-    memP.push(x + jit(0.12), y + jit(0.1), BZ + 0.006 + i * 0.0045, jit(0.16));
+    memP.push(x + jit(0.12), y + jit(0.1), BZ + 0.036 + i * 0.0045, jit(0.16));
     memS.push(hw, hw / ar, rand() < 0.65 ? 0.02 : 0, 4 + i);
   });
 }
@@ -36,7 +36,7 @@ export const memP = [], memS = [];
 export const wallBulbs = [];
 for (const [y, sag] of [[2.95, 0.2], [2.02, 0.12], [1.26, 0.12], [0.5, 0.1]]) for (let i = 0; i < 10; i++) {
   const u = i / 9;
-  wallBulbs.push([-3 + u * 6, y - sag * Math.sin(Math.PI * u) + jit(0.03), BZ + 0.14]);
+  wallBulbs.push([-3 + u * 6, y - sag * Math.sin(Math.PI * u) + jit(0.03), BZ + 0.02]);
 }
 // door-local (x along the leaf from the hinge, y up, z = DBZ behind the leaf)
 export const DBZ = -0.075, doorBulbs = [];

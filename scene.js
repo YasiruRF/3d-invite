@@ -8,7 +8,7 @@ export const WALLP = [[-1.95, 1.42], [-1.2, 1.42], [1.2, 1.42], [1.95, 1.42]]; /
 export const PH = [0.31, 0.21];                                     // their half size
 
 // Photo atlas order: 0-3 framed in room 1 (far left .. far right), 4-27 the memory wall.
-export const PICS = ["detectx", "3mrc", "cvboost-team", "cvboost",
+export const PICS = ["detectx", "3mrc", "wall-r1", "wall-r2",
   "3mrc-2", "cvboost-5", "detectx-4", "3mrc-5", "cvboost-2", "detectx-2", "cvboost-6", "3mrc-3", "detectx-5", "cvboost-7", "3mrc-6", "detectx-6",
   "cvboost-3", "3mrc-7", "detectx-3", "cvboost-8", "3mrc-4", "detectx-7", "cvboost-9", "3mrc-8", "detectx-8", "cvboost-4", "detectx-9", "cvboost-10",
 ];

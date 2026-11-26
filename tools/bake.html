@@ -1,0 +1,407 @@
+<!doctype html>
+<html lang="en">
+<head><meta charset="UTF-8" /><title>lightmap baker</title></head>
+<body>
+<script type="module">
+// Path-traces the diffuse lighting of every surface region in scene.js into one atlas per door angle.
+// Driven by tools/bake.mjs in chunks (some GPU drivers leak memory over long runs, so each chunk gets
+// a fresh page): window.bake(keyIndex, spp, chunk) resolves with the chunk's mean as base64 float32 RGBA,
+// and window.encodeLM(base64) turns the averaged result into the WebP lightmap.
+import * as S from "../scene.js";
+
+const REG = Object.values(S.REGIONS), NR = REG.length;
+const [AW, AH] = S.ATLAS;
+
+const VS = `#version 300 es
+layout(location=0) in vec2 p; void main(){ gl_Position=vec4(p,0.,1.); }`;
+
+const FS = `#version 300 es
+precision highp float; precision highp int;
+uniform sampler2D uPrev, uPics;
+uniform float uFrame, uW, uDoor;
+uniform vec4 uMP[${S.NM}], uMS[${S.NM}];
+uniform vec3 uB[${S.NB}];
+uniform vec4 uRect[${NR}]; uniform vec3 uO[${NR}], uU[${NR}], uV[${NR}], uN[${NR}]; uniform float uOff[${NR}], uDoorR[${NR}];
+out vec4 o;
+
+const vec3 NAVY = vec3(.0021,.0103,.0423);
+const vec3 BLUE = vec3(0.,.2158,1.);
+const vec3 GOLD = vec3(1.,.552,.147);
+const vec3 INK = vec3(.82,.89,1.);
+const vec3 SPOT = vec3(1.,.82,.62)*2.4;
+const vec3 BULB = vec3(1.,.74,.42);
+const vec3 CEIL = vec3(.09,.13,.26);
+const float BI = .11, BR = ${S.BR};
+const float HW=${S.HW}, HH=${S.HH}, FW=${S.FW}, FH=${S.FH}, FD=${S.FD}, PI=3.14159265, CLAMP=8.;
+const float BZ=${S.BZ}, SX=${S.SX}, CY=${S.CY}.;
+const vec3 HINGE = vec3(-.5,0.,0.);
+const vec2 PH = vec2(${S.PH});
+const vec3 WALLP[4] = vec3[4](${S.WALLP.map(([x, y]) => `vec3(${x},${y},0.)`).join(",")});
+float CA, SA; int gI; vec2 gLP; vec3 gPC;
+// 0 everything (lighting), 1 static surfaces only (probing a static region), 2 the door only
+int gMode = 0;
+
+uint seed;
+float rnd(){ seed = seed*747796405u + 2891336453u; uint w = ((seed >> ((seed >> 28u) + 4u)) ^ seed) * 277803737u; return float((w >> 22u) ^ w) / 4294967295.; }
+
+vec3 sgn(vec3 v){ return vec3(v.x<0.?-1.:1., v.y<0.?-1.:1., v.z<0.?-1.:1.); }
+vec3 toL(vec3 v){ return vec3(v.x*CA - v.z*SA, v.y, v.x*SA + v.z*CA); }
+vec3 toW(vec3 v){ return vec3(v.x*CA + v.z*SA, v.y, -v.x*SA + v.z*CA); }
+
+bool box(vec3 ro, vec3 ird, vec3 s, vec3 lo, vec3 hi, inout float t, inout vec3 n){
+  vec3 a=(lo-ro)*ird, b=(hi-ro)*ird, mn=min(a,b), mx=max(a,b);
+  float tn=max(max(mn.x,mn.y),mn.z), tf=min(min(mx.x,mx.y),mx.z);
+  if(tn>tf || tn<1e-4 || tn>=t) return false;
+  t=tn; n=-s*vec3(equal(mn,vec3(tn))); return true;
+}
+float aabb(vec3 ro, vec3 ird, vec3 lo, vec3 hi){
+  vec3 a=(lo-ro)*ird, b=(hi-ro)*ird, mn=min(a,b), mx=max(a,b);
+  float tn=max(max(mn.x,mn.y),mn.z), tf=min(min(mx.x,mx.y),mx.z);
+  return (tn<=tf && tf>0.) ? max(tn,0.) : 1e9;
+}
+bool card(vec3 ro, vec3 rd, vec4 P, vec4 S, inout float t, inout vec3 n){
+  float c=cos(P.w), s=sin(P.w);
+  vec3 o=ro-P.xyz, lo=vec3(c*o.x+s*o.y, -s*o.x+c*o.y, o.z), ld=vec3(c*rd.x+s*rd.y, -s*rd.x+c*rd.y, rd.z);
+  vec3 ls=sgn(ld), lird=ls/max(abs(ld),vec3(1e-7)), ln; float t1=t;
+  if(!box(lo,lird,ls,-vec3(S.xy,.002),vec3(S.xy,.002),t1,ln)) return false;
+  t=t1; n=vec3(c*ln.x-s*ln.y, s*ln.x+c*ln.y, ln.z); gLP=(lo+ld*t1).xy; return true;
+}
+bool sphere(vec3 ro, vec3 rd, vec3 c, inout float t, inout vec3 n){
+  vec3 oc=ro-c; float b=dot(oc,rd), cc=dot(oc,oc)-BR*BR, h=b*b-cc;
+  if(h<=0.) return false;
+  float k=-b-sqrt(h); if(k<1e-4 || k>=t) return false;
+  t=k; n=normalize(oc+rd*k); return true;
+}
+
+// 0 miss, 1 floor, 2 front wall, 3 door frame, 4 door leaf, 5 handle, 6 framed photo,
+// 8 bulb, 9 memory wall, 10 side wall, 11 ceiling (emissive), 12 memory-wall print
+int trace(vec3 ro, vec3 rd, out float t, out vec3 n){
+  t=1e9; n=vec3(0,1,0); int m=0;
+  vec3 s=sgn(rd), ird=s/max(abs(rd),vec3(1e-7));
+  if(gMode!=2){
+    if(rd.y<0.){ float k=-ro.y/rd.y; if(k>1e-4){ t=k; m=1; } }
+    if(abs(rd.z)>1e-6){
+      float k=-ro.z/rd.z;
+      if(k>1e-4 && k<t){ vec3 p=ro+rd*k; if(abs(p.x)>FW || p.y>FH){ t=k; n=vec3(0,0,-sign(rd.z)); m=2; } }
+      k=(BZ-ro.z)/rd.z;
+      if(k>1e-4 && k<t){ vec3 p=ro+rd*k; if(abs(p.x)<SX && p.y<CY){ t=k; n=vec3(0,0,1); m=9; } }
+    }
+    if(abs(rd.x)>1e-6){
+      float k=(sign(rd.x)*SX-ro.x)/rd.x;
+      if(k>1e-4 && k<t){ vec3 p=ro+rd*k; if(p.z<0. && p.z>BZ && p.y<CY){ t=k; n=vec3(-sign(rd.x),0,0); m=10; } }
+    }
+    if(rd.y>0.){
+      float k=(CY-ro.y)/rd.y;
+      if(k>1e-4 && k<t){ vec3 p=ro+rd*k; if(p.z<0. && p.z>BZ && abs(p.x)<SX){ t=k; n=vec3(0,-1,0); m=11; } }
+    }
+    if(box(ro,ird,s,vec3(-FW,0,-FD),vec3(-HW,FH,FD),t,n)) m=3;
+    if(box(ro,ird,s,vec3(HW,0,-FD),vec3(FW,FH,FD),t,n)) m=3;
+    if(box(ro,ird,s,vec3(-HW,HH,-FD),vec3(HW,FH,FD),t,n)) m=3;
+    for(int i=0;i<4;i++){ vec3 c=WALLP[i]; if(box(ro,ird,s,c-vec3(PH,0.),c+vec3(PH,.035),t,n)){ m=6; gI=i; gPC=c; } }
+    if(aabb(ro,ird,vec3(-SX,.2,BZ),vec3(SX,CY,BZ+.25))<t){
+      for(int i=0;i<${S.NM};i++) if(card(ro,rd,uMP[i],uMS[i],t,n)){ m=12; gI=i; }
+      if(gMode==0) for(int i=0;i<40;i++) if(sphere(ro,rd,uB[i],t,n)) m=8;
+    }
+  }
+  if(gMode==0) for(int i=40;i<${S.NB};i++) if(sphere(ro,rd,uB[i],t,n)) m=8;
+  if(gMode!=1){
+    vec3 lo=toL(ro-HINGE), ld=toL(rd), ls=sgn(ld), lird=ls/max(abs(ld),vec3(1e-7)), ln=vec3(0); int lm=0;
+    if(box(lo,lird,ls,vec3(.012,.008,-.045),vec3(.988,2.09,0.),t,ln)) lm=4;
+    if(box(lo,lird,ls,vec3(.13,1.2,0.),vec3(.87,1.96,.008),t,ln)) lm=4;
+    if(box(lo,lird,ls,vec3(.13,.16,0.),vec3(.87,1.04,.008),t,ln)) lm=4;
+    if(box(lo,lird,ls,vec3(.875,.97,0.),vec3(.915,1.11,.016),t,ln)) lm=5;
+    if(box(lo,lird,ls,vec3(.89,1.03,.016),vec3(.905,1.045,.036),t,ln)) lm=5;
+    if(box(lo,lird,ls,vec3(.75,1.026,.036),vec3(.915,1.05,.052),t,ln)) lm=5;
+    if(lm>0){ m=lm; n=toW(ln); }
+  }
+  return m;
+}
+
+vec3 photo(float idx, vec2 uv, float ar){
+  uv -= .5; if(ar<1.5) uv.x *= ar/1.5; else uv.y *= 1.5/ar; uv += .5;
+  int i=int(idx+.5);
+  vec2 a = vec2((float(i%5)+uv.x)*(409./2048.), 1.-(float(i/5)+1.-uv.y)*(272./2048.));
+  return textureLod(uPics,a,2.).rgb;
+}
+vec3 amb(vec3 d){ return NAVY*6. + BLUE*.06*max(d.y,0.); }
+vec3 cosDir(vec3 n){
+  float a=6.2831853*rnd(), v=rnd(), r=sqrt(v);
+  vec3 b1=normalize(abs(n.y)<.99 ? cross(n,vec3(0,1,0)) : cross(n,vec3(1,0,0))), b2=cross(n,b1);
+  return normalize(b1*r*cos(a) + b2*r*sin(a) + n*sqrt(1.-v));
+}
+vec3 portal(vec3 p, vec3 n){
+  vec3 q=vec3((rnd()-.5)*2.*HW, rnd()*HH, 0.);
+  vec3 d=q-p; float d2=dot(d,d); d=normalize(d);
+  float cs=dot(n,d), cl=-d.z;
+  if(cs<=0. || cl<=0.) return vec3(0);
+  float t; vec3 nn;
+  if(trace(p, d, t, nn)!=11) return vec3(0);
+  return CEIL*cs*cl/d2*(2.*HW*HH)/PI;
+}
+vec3 ceiling(vec3 p, vec3 n){
+  vec3 q=vec3((rnd()-.5)*2.*SX, CY, BZ*rnd());
+  vec3 d=q-p; float d2=dot(d,d), dist=sqrt(d2); d/=dist;
+  float cs=dot(n,d), cl=d.y;
+  if(cs<=0. || cl<=0.) return vec3(0);
+  float t; vec3 nn; trace(p, d, t, nn);
+  if(t<dist-1e-3) return vec3(0);
+  return CEIL*cs*cl/d2*(2.*SX*(-BZ))/PI;
+}
+vec3 spot(vec3 p, vec3 n){
+  int i=min(int(rnd()*4.),3);
+  vec3 c=WALLP[i], lp=vec3(c.x,2.2,.6);
+  vec3 d=lp-p; float d2=dot(d,d), dist=sqrt(d2); d/=dist;
+  float cs=dot(n,d), cone=smoothstep(.87,.96,dot(-d,normalize(c-lp)));
+  if(cs<=0. || cone<=0.) return vec3(0);
+  float t; vec3 nn; trace(p, d, t, nn);
+  if(t<dist-1e-3) return vec3(0);
+  return SPOT*cone*cs/d2*4./PI;
+}
+vec3 bulb(vec3 p, vec3 n, int a, int c){
+  vec3 lp=uB[a+min(int(rnd()*float(c)),c-1)];
+  vec3 d=lp-p; float d2=dot(d,d), dist=sqrt(d2); d/=dist;
+  float cs=dot(n,d);
+  if(cs<=0.) return vec3(0);
+  float t; vec3 nn; trace(p, d, t, nn);
+  if(t<dist-BR*2.) return vec3(0);
+  return BULB*BI*float(c)*cs/max(d2,.01)/PI;
+}
+vec3 direct(vec3 ro, vec3 n){
+  return ro.z>0. ? portal(ro,n) + spot(ro,n) + bulb(ro,n,40,14)
+                 : ceiling(ro,n) + (ro.z>-1. ? bulb(ro,n,0,${S.NB}) : bulb(ro,n,0,40));
+}
+
+// light arriving along rd after the first diffuse vertex (whose direct light was sampled already)
+vec3 indirect(vec3 ro, vec3 rd){
+  vec3 L=vec3(0), T=vec3(1); bool neeDone=true;
+  for(int b=1; b<=3; b++){
+    float t; vec3 n; int m=trace(ro,rd,t,n);
+    if(m==0){ L += min(T*amb(rd),vec3(CLAMP)); break; }
+    if(m==8){ if(!neeDone) L += min(T*BULB*25.,vec3(1.5)); break; }
+    if(m==11){ if(!neeDone) L += T*CEIL; break; }
+    vec3 p=ro+rd*t;
+    if(dot(n,rd)>0.) n=-n;
+    vec3 alb; float f0=.04, rough=0.; bool metal=false;
+    if(m==12){
+      vec4 S=uMS[gI]; vec2 ih=S.xy-S.z;
+      if(n.z>.5 && abs(gLP.x)<ih.x && abs(gLP.y)<ih.y){ alb=photo(S.w,gLP/ih*.5+.5,ih.x/ih.y)*.9; f0=.03; rough=.3; }
+      else alb=INK*.7;
+    }
+    else if(m==6){
+      vec2 lp=p.xy-gPC.xy, ih=PH-.025;
+      if(n.z>.5 && abs(lp.x)<ih.x && abs(lp.y)<ih.y){ alb=photo(float(gI),lp/ih*.5+.5,1.5)*.9; f0=.02; rough=.25; }
+      else { alb=GOLD*.55; metal=true; rough=.35; }
+    }
+    else if(m==1){ alb=vec3(.10,.12,.16); rough=.05; }
+    else if(m==2){ alb=vec3(.06,.08,.12); f0=0.; }
+    else if(m==9 || m==10){ alb=vec3(.09,.11,.17); f0=0.; }
+    else if(m==3){ alb=vec3(.05,.07,.11); rough=.25; }
+    else if(m==4){ alb=vec3(.025,.05,.11); rough=.12; }
+    else { alb=GOLD*.9; metal=true; rough=.12; }
+    float F = metal ? 1. : (f0==0. ? 0. : f0+(1.-f0)*pow(1.-max(dot(-rd,n),0.),5.));
+    ro=p+n*1e-3;
+    if(rnd()<F){
+      if(metal) T*=alb;
+      vec3 j=vec3(rnd(),rnd(),rnd())*2.-1.;
+      rd=normalize(reflect(rd,n)+rough*j);
+      if(dot(rd,n)<0.) rd=reflect(rd,n);
+      neeDone=false;
+    } else {
+      L += min(T*alb*direct(ro,n),vec3(CLAMP));
+      T*=alb; rd=cosDir(n); neeDone=true;
+    }
+  }
+  return L;
+}
+
+void main(){
+  vec2 px=gl_FragCoord.xy;
+  // first sample ignores the history: freshly allocated float targets are not reliably zeroed
+  vec3 prev=uW<1. ? texelFetch(uPrev, ivec2(px), 0).rgb : vec3(0);
+  int r=-1;
+  for(int i=0;i<${NR};i++){ vec4 R=uRect[i]; if(px.x>R.x-2. && px.x<R.x+R.z+2. && px.y>R.y-2. && px.y<R.y+R.w+2.){ r=i; break; } }
+  if(r<0){ o=vec4(0,0,0,1); return; }
+  seed = uint(px.x)*1973u + uint(px.y)*9277u + uint(uFrame)*26699u | 1u;
+  rnd(); rnd();
+  CA=cos(uDoor); SA=sin(uDoor);
+  vec4 R=uRect[r];
+  // jittered inside the texel; the 2px gutter repeats the edge so filtering never bleeds between regions
+  vec2 st=clamp((floor(px)-R.xy+vec2(rnd(),rnd()))/R.zw, vec2(1e-3), vec2(1.-1e-3));
+  vec3 P=uO[r]+uU[r]*st.x+uV[r]*st.y+uN[r]*uOff[r], d=-uN[r];
+  if(uDoorR[r]>.5){ P=HINGE+toW(P); d=toW(d); gMode=2; } else gMode=1;
+  float t; vec3 n; int m=trace(P,d,t,n);
+  gMode=0;
+  vec3 c=vec3(0);
+  if(m!=0 && m!=8 && m!=11){
+    vec3 p=P+d*t; if(dot(n,d)>0.) n=-n;
+    vec3 ro=p+n*1e-3;
+    c=direct(ro,n)+indirect(ro,cosDir(n));
+  }
+  // a rare degenerate sample must not poison the running average
+  // (bit test: isnan() can be optimised away)
+  if(any(equal(floatBitsToUint(c) & 0x7f800000u, uvec3(0x7f800000u)))) c=prev;
+  o=vec4(mix(prev,c,uW),1.);
+}`;
+
+const canvas = document.createElement("canvas");
+canvas.width = AW; canvas.height = AH;
+const gl = canvas.getContext("webgl2", { antialias: false, alpha: false, powerPreference: "high-performance" });
+if (!gl || !gl.getExtension("EXT_color_buffer_float")) throw new Error("WebGL2 float targets unavailable");
+const T2D = gl.TEXTURE_2D;
+const dbg = gl.getExtension("WEBGL_debug_renderer_info");
+window.gpu = dbg ? gl.getParameter(dbg.UNMASKED_RENDERER_WEBGL) : gl.getParameter(gl.RENDERER);
+
+function program() {
+  const p = gl.createProgram();
+  for (const [type, src] of [[gl.VERTEX_SHADER, VS], [gl.FRAGMENT_SHADER, FS]]) {
+    const s = gl.createShader(type);
+    gl.shaderSource(s, src); gl.compileShader(s);
+    if (!gl.getShaderParameter(s, gl.COMPILE_STATUS)) throw new Error(gl.getShaderInfoLog(s));
+    gl.attachShader(p, s);
+  }
+  gl.linkProgram(p);
+  if (!gl.getProgramParameter(p, gl.LINK_STATUS)) throw new Error(gl.getProgramInfoLog(p));
+  return p;
+}
+const prog = program();
+const U = (n) => gl.getUniformLocation(prog, n);
+gl.useProgram(prog);
+gl.uniform4fv(U("uMP"), S.memP);
+gl.uniform4fv(U("uMS"), S.memS);
+gl.uniform4fv(U("uRect"), REG.flatMap((r) => r.rect));
+for (const k of ["o", "u", "v", "n"]) gl.uniform3fv(U("u" + k.toUpperCase()), REG.flatMap((r) => r[k]));
+gl.uniform1fv(U("uOff"), REG.map((r) => r.off));
+gl.uniform1fv(U("uDoorR"), REG.map((r) => r.door || 0));
+
+gl.bindVertexArray(gl.createVertexArray());
+gl.bindBuffer(gl.ARRAY_BUFFER, gl.createBuffer());
+gl.bufferData(gl.ARRAY_BUFFER, new Float32Array([-1, -1, 1, -1, -1, 1, 1, 1]), gl.STATIC_DRAW);
+gl.enableVertexAttribArray(0);
+gl.vertexAttribPointer(0, 2, gl.FLOAT, false, 0, 0);
+
+const targets = [0, 1].map(() => {
+  const t = gl.createTexture();
+  gl.bindTexture(T2D, t);
+  gl.texStorage2D(T2D, 1, gl.RGBA32F, AW, AH);
+  gl.texParameteri(T2D, gl.TEXTURE_MIN_FILTER, gl.NEAREST);
+  gl.texParameteri(T2D, gl.TEXTURE_MAG_FILTER, gl.NEAREST);
+  const fb = gl.createFramebuffer();
+  gl.bindFramebuffer(gl.FRAMEBUFFER, fb);
+  gl.framebufferTexture2D(gl.FRAMEBUFFER, gl.COLOR_ATTACHMENT0, T2D, t, 0);
+  return { t, fb };
+});
+
+// photos tint the light they bounce: same 409x272-cell atlas the old renderer used
+const pics = gl.createTexture();
+const picsReady = Promise.all(S.PICS.map((s) => new Promise((ok, no) => { const im = new Image(); im.onload = () => ok(im); im.onerror = no; im.src = `../img/${s}.jpg`; })))
+  .then((ims) => {
+    const c = document.createElement("canvas");
+    c.width = c.height = 2048;
+    const x = c.getContext("2d");
+    ims.forEach((im, i) => {
+      const s = Math.max(409 / im.width, 272 / im.height), sw = 409 / s, sh = 272 / s;
+      x.drawImage(im, (im.width - sw) / 2, (im.height - sh) / 2, sw, sh, (i % 5) * 409, ((i / 5) | 0) * 272, 409, 272);
+    });
+    gl.bindTexture(T2D, pics);
+    gl.pixelStorei(gl.UNPACK_FLIP_Y_WEBGL, true);
+    gl.texImage2D(T2D, 0, gl.SRGB8_ALPHA8, gl.RGBA, gl.UNSIGNED_BYTE, c);
+    gl.pixelStorei(gl.UNPACK_FLIP_Y_WEBGL, false);
+    gl.generateMipmap(T2D);
+    gl.texParameteri(T2D, gl.TEXTURE_MIN_FILTER, gl.LINEAR_MIPMAP_LINEAR);
+  });
+
+window.bake = async (ki, spp, chunk) => {
+  await picsReady;
+  const a = S.KEYS[ki], ca = Math.cos(a), sa = Math.sin(a);
+  const bulbs = [...S.wallBulbs.flat()];
+  for (const [x, y] of S.doorBulbs) bulbs.push(-0.5 + x * ca + S.DBZ * sa, y, -x * sa + S.DBZ * ca);
+  gl.useProgram(prog);
+  gl.uniform3fv(U("uB"), bulbs);
+  gl.uniform1f(U("uDoor"), a);
+  gl.uniform1i(U("uPrev"), 0);
+  gl.uniform1i(U("uPics"), 1);
+  gl.viewport(0, 0, AW, AH);
+  gl.activeTexture(gl.TEXTURE1); gl.bindTexture(T2D, pics);
+  let cur = 0;
+  // Each sample is drawn in horizontal bands with a flush after each: the open-source NVIDIA driver
+  // (nouveau) kills any single GPU job that runs too long, and a full-atlas pass sometimes does.
+  const BANDS = 8, bh = AH / BANDS;
+  gl.enable(gl.SCISSOR_TEST);
+  for (let n = 0; n < spp; n++) {
+    gl.bindFramebuffer(gl.FRAMEBUFFER, targets[cur ^ 1].fb);
+    gl.activeTexture(gl.TEXTURE0); gl.bindTexture(T2D, targets[cur].t);
+    gl.uniform1f(U("uFrame"), n + chunk * 65536 + ki * 1048576);
+    gl.uniform1f(U("uW"), 1 / (n + 1));
+    for (let b = 0; b < BANDS; b++) {
+      gl.scissor(0, b * bh, AW, bh);
+      gl.drawArrays(gl.TRIANGLE_STRIP, 0, 4);
+      gl.flush();
+    }
+    cur ^= 1;
+    gl.finish();
+    if (n % 8 === 7) {
+      await new Promise((r) => setTimeout(r, 0));
+      if (gl.isContextLost()) throw new Error("GPU context lost");
+    }
+  }
+  gl.disable(gl.SCISSOR_TEST);
+  const f = new Float32Array(AW * AH * 4);
+  gl.bindFramebuffer(gl.FRAMEBUFFER, targets[cur].fb);
+  gl.readPixels(0, 0, AW, AH, gl.RGBA, gl.FLOAT, f);
+  if (gl.isContextLost()) throw new Error("GPU context lost");
+  return new Promise((ok) => {
+    const r = new FileReader();
+    r.onload = () => ok(r.result.slice(r.result.indexOf(",") + 1));
+    r.readAsDataURL(new Blob([f.buffer]));
+  });
+};
+window.encodeLM = async (b64) => {
+  const res = await fetch("data:application/octet-stream;base64," + b64);
+  return encode(denoise(new Float32Array(await res.arrayBuffer())));
+};
+
+// light 3x3 tent filter inside each region (gutters included), so residual noise never crosses regions
+function denoise(f) {
+  const out = new Float32Array(f.length);
+  for (const { rect: [rx, ry, rw, rh] } of REG) {
+    const x0 = Math.max(0, rx - 2), y0 = Math.max(0, ry - 2), x1 = Math.min(AW - 1, rx + rw + 1), y1 = Math.min(AH - 1, ry + rh + 1);
+    for (let y = y0; y <= y1; y++) for (let x = x0; x <= x1; x++) {
+      let r = 0, g = 0, b = 0, w = 0;
+      for (let dy = -1; dy <= 1; dy++) for (let dx = -1; dx <= 1; dx++) {
+        const xx = Math.min(x1, Math.max(x0, x + dx)), yy = Math.min(y1, Math.max(y0, y + dy));
+        const k = (2 - Math.abs(dx)) * (2 - Math.abs(dy)), i = (yy * AW + xx) * 4;
+        r += f[i] * k; g += f[i + 1] * k; b += f[i + 2] * k; w += k;
+      }
+      const i = (y * AW + x) * 4;
+      out[i] = r / w; out[i + 1] = g / w; out[i + 2] = b / w;
+    }
+  }
+  return out;
+}
+
+// 8-bit sqrt(c/(c+K)), saved as high-quality WebP: lighting is smooth, so lossy costs nothing visible
+function encode(f) {
+  const c = document.createElement("canvas");
+  c.width = AW; c.height = AH;
+  const x = c.getContext("2d");
+  const img = x.createImageData(AW, AH), d = img.data, K = S.LM_K;
+  const lum = []; let bad = 0;
+  for (let i = 0; i < AW * AH; i++) {
+    for (let ch = 0; ch < 3; ch++) {
+      let v = f[i * 4 + ch];
+      if (!(v >= 0 && v < 1e4)) { bad += v !== v; v = 0; }
+      v = Math.min(v, S.LM_MAX);
+      d[i * 4 + ch] = Math.min(255, Math.max(0, Math.round(Math.sqrt(v / (v + K)) * 255)));
+    }
+    d[i * 4 + 3] = 255;
+    if (i % 97 === 0 && f[i * 4] === f[i * 4]) lum.push(0.2126 * f[i * 4] + 0.7152 * f[i * 4 + 1] + 0.0722 * f[i * 4 + 2]);
+  }
+  x.putImageData(img, 0, 0);
+  lum.sort((a, b) => a - b);
+  const q = (p) => lum[Math.floor(p * (lum.length - 1))].toFixed(4);
+  return { data: c.toDataURL("image/webp", 0.92), stats: `luminance p10 ${q(0.1)} p50 ${q(0.5)} p90 ${q(0.9)} p99 ${q(0.99)} max ${q(1)}${bad ? `, ${bad} NaN zeroed` : ""}` };
+}
+window.bakerReady = true;
+</script>
+</body>
+</html>

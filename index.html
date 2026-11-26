@@ -11,7 +11,7 @@
 <meta property="og:image" content="door.jpg" />
 <link rel="preconnect" href="https://fonts.googleapis.com" />
 <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
-<link href="https://fonts.googleapis.com/css2?family=Inter:wght@300;400;500;600&family=Orbitron:wght@500;600&display=swap" rel="stylesheet" />
+<link href="https://fonts.googleapis.com/css2?family=Inter:wght@300;400;500;600&family=Cinzel:wght@500;600;700&display=swap" rel="stylesheet" />
 <style>
   /* Palette: 3 colours only. navy + IEEE blue (the two blues), gold (the one accent).
      Text is a light tint of the blue. Radius rule: panels 16px, buttons full pill. */
@@ -33,11 +33,17 @@
     font: 400 16px/1.55 Inter, system-ui, sans-serif;
     -webkit-font-smoothing: antialiased;
   }
+  canvas {
+    position: fixed; inset: 0; width: 100%; height: 100%;
+    display: block; cursor: pointer; touch-action: manipulation;
+    opacity: 0; transition: opacity 1.4s ease;
+  }
+  body.ready canvas { opacity: 1; }
+  body.open canvas { cursor: default; }
 
-  /* pre-rendered scene: two stacked clips, intro on top */
-  .stage { position: fixed; inset: 0; background: var(--navy) center / cover no-repeat; cursor: pointer; }
-  .stage video { position: absolute; inset: 0; width: 100%; height: 100%; object-fit: cover; background: var(--navy); }
-  body.open .stage { cursor: default; }
+  /* Fallback when the live scene cannot run: a still of it */
+  body.nogl { background: var(--navy) url(door.jpg) center 40% / cover no-repeat; }
+  body.nogl canvas { display: none; }
 
   /* ---------- Hero ---------- */
   .hero {
@@ -62,27 +68,33 @@
   #enter:focus-visible { outline: 2px solid var(--ink); outline-offset: 10px; border-radius: 4px; }
   .t1 {
     display: block;
-    font: 600 clamp(44px, 7.4vw, 104px)/1 Orbitron, Inter, sans-serif;
-    letter-spacing: 0.01em;
+    font: 600 clamp(42px, 7vw, 100px)/1.05 Cinzel, Georgia, serif;
+    letter-spacing: 0.03em;
     opacity: 0; filter: blur(12px); transform: translateY(14px);
     transition: opacity 1.4s ease 0.3s, filter 1.6s ease 0.3s, transform 1.6s var(--ease) 0.3s;
   }
   .tag {
     position: relative; display: inline-block;
-    margin-top: 0.35em; padding-bottom: 6px; color: var(--gold);
+    margin-top: 0.35em; color: var(--gold);
     font-size: clamp(19px, 2.2vw, 30px); font-weight: 300; letter-spacing: 0.02em;
     opacity: 0; transform: translateY(8px);
     transition: opacity 1.2s ease 1s, transform 1.2s var(--ease) 1s;
   }
-  /* gold rule draws in as the only hint that the title is pressable; hover completes it */
-  .tag::after {
-    content: ""; position: absolute; left: 0; right: 0; bottom: 0; height: 1px;
-    background: var(--gold); transform: scaleX(0); transform-origin: left;
-    transition: transform 1.2s var(--ease) 2.6s;
-  }
   body.ready .t1, body.ready .tag { opacity: 1; filter: none; transform: none; }
-  body.ready .tag::after { transform: scaleX(0.3); }
-  body.ready #enter:hover .tag::after, body.ready #enter:focus-visible .tag::after { transform: scaleX(1); transition: transform 0.6s var(--ease); }
+
+  /* "Click / Tap to open", pinned to the door by the scene script */
+  .hint {
+    position: fixed; left: 0; top: 0; z-index: 1; pointer-events: none;
+    padding: 10px 18px; border-radius: 999px; white-space: nowrap;
+    font: 500 12px/1 Inter, sans-serif; letter-spacing: 0.16em; text-transform: uppercase;
+    color: var(--gold); background: rgb(7 26 58 / 0.55);
+    border: 1px solid rgb(255 196 107 / 0.45);
+    -webkit-backdrop-filter: blur(8px); backdrop-filter: blur(8px);
+    box-shadow: 0 0 24px rgb(255 196 107 / 0.18);
+    opacity: 0; transition: opacity 0.5s ease;
+  }
+  .hint.on { opacity: 1; }
+  body.open .hint, body.nogl .hint, body.still .hint { display: none; }
   body.open .hero { opacity: 0; }
   body.open .hero * { pointer-events: none !important; }
 
@@ -125,8 +137,8 @@
 
   .greet { margin: 0 0 14px; font-size: 17px; font-weight: 500; color: var(--gold); }
   .card h2 {
-    margin: 0; font: 600 clamp(24px, 3.6vw, 36px)/1.15 Orbitron, Inter, sans-serif;
-    letter-spacing: 0.01em; outline: none;
+    margin: 0; font: 600 clamp(24px, 3.6vw, 36px)/1.2 Cinzel, Georgia, serif;
+    letter-spacing: 0.02em; outline: none;
   }
   .card h2 span { display: block; color: var(--gold); }
   .lede { margin: 16px 0 0; color: var(--mute); max-width: 52ch; }
@@ -167,20 +179,21 @@
   @media (prefers-reduced-motion: reduce) {
     *, *::before, *::after { transition-duration: 0.01ms !important; transition-delay: 0s !important; }
   }
-  #mute {
-    position: fixed; z-index: 50; right: max(16px, env(safe-area-inset-right)); bottom: max(16px, env(safe-area-inset-bottom));
-    width: 44px; height: 44px; border-radius: 50%; border: 1px solid rgba(255,255,255,.25);
-    background: rgba(0,0,0,.45); color: #fff; font-size: 18px; cursor: pointer; backdrop-filter: blur(6px);
-  }
-  #mute[hidden] { display: none; }
+
+  /* still mode renders the bare scene for the email / link-preview image */
+  body.still .hero, body.still .card-wrap { display: none; }
+  body.still canvas { transition: none; opacity: 1; }
 </style>
+<script type="importmap">
+{ "imports": {
+  "three": "https://cdn.jsdelivr.net/npm/three@0.170.0/build/three.module.min.js",
+  "three/addons/": "https://cdn.jsdelivr.net/npm/three@0.170.0/examples/jsm/"
+} }
+</script>
 </head>
 <body>
-<div class="stage" aria-hidden="true">
-  <video id="walk" muted playsinline preload="auto"></video>
-  <video id="intro" muted playsinline preload="auto"></video>
-</div>
-<button id="mute" type="button" aria-label="Mute sound" aria-pressed="false" hidden>🔊</button>
+<canvas id="gl" aria-hidden="true"></canvas>
+<div class="hint" aria-hidden="true"></div>
 
 <header class="hero">
   <p class="brand">IEEE Student Branch, Curtin University Colombo</p>
@@ -256,11 +269,36 @@
 </section>
 
 <script>
+// UI that works with or without the 3D scene. The module below attaches the scene through window.AGM.
 (() => {
   const Q = new URLSearchParams(location.search);
-  const REDUCE = matchMedia("(prefers-reduced-motion: reduce)").matches;
   const body = document.body;
   const $ = (s) => document.querySelector(s);
+  const AGM = window.AGM = {
+    STILL: Q.has("still"),
+    REDUCE: matchMedia("(prefers-reduced-motion: reduce)").matches,
+    live: false,          // set by the scene once it is drawing
+    hover: 0,
+    kick() {}, onOpen() {},
+    showCard() {
+      body.classList.add("show");
+      const w = $(".card-wrap");
+      w.inert = false;
+      w.removeAttribute("aria-hidden");
+      $("#card-title").focus({ preventScroll: true });
+    },
+    // no WebGL2, the CDN is unreachable or the lightmaps failed: still image, the card still opens
+    fail(e) {
+      if (AGM.live) return;
+      if (e) console.warn("3D scene unavailable:", e);
+      body.classList.add("nogl", "ready");
+    },
+  };
+  if (AGM.STILL) body.classList.add("still");
+  // browsers without import maps (Safari < 16.4) cannot load the scene at all: go straight to the still
+  if (!(HTMLScriptElement.supports && HTMLScriptElement.supports("importmap"))) AGM.fail("no import maps");
+  // slow network: show the still meanwhile; the scene still takes over if it arrives before the door is opened
+  setTimeout(() => { if (!AGM.live) AGM.fail("slow to load"); }, 10000);
 
   // personalised link from the email: ?name=... (textContent, never innerHTML)
   const guest = (Q.get("name") || "").trim().slice(0, 60);
@@ -278,76 +316,418 @@
   ].join("\r\n");
   $("#ics").href = URL.createObjectURL(new Blob([ics], { type: "text/calendar" }));
 
-  // ---------- pre-rendered scene (path traced offline by render.html, see tools/render-video.mjs) ----------
-  // Portrait phones get their own framing instead of a crop. The walk-through sits underneath the intro,
-  // paused on its first frame (identical to the intro's last), so switching clips has no visible seam.
-  const o = innerWidth / innerHeight < 0.8 ? "p" : "l";
-  const intro = $("#intro"), walk = $("#walk"), stage = $(".stage");
-  const CARD_AT = o === "p" ? 4.0 : 2.5; // seconds into the walk-through when the card fades in (phones hold on the memory wall)
-  walk.src = `video/walk-${o}.mp4`;
-  walk.poster = `video/intro-${o}-last.jpg`;
-
-  if (REDUCE) {
-    intro.poster = `video/intro-${o}-last.jpg`; // no motion: hold the ajar door
-  } else {
-    intro.poster = `video/intro-${o}-first.jpg`;
-    intro.src = `video/intro-${o}.mp4`;
-    // autoplay can be refused (low-power mode): fall back to the finished pose
-    intro.play().catch(() => { intro.poster = `video/intro-${o}-last.jpg`; });
-  }
-  requestAnimationFrame(() => body.classList.add("ready"));
-
-  function showCard() {
-    if (body.classList.contains("show")) return;
-    body.classList.add("show");
-    const w = $(".card-wrap");
-    w.inert = false;
-    w.removeAttribute("aria-hidden");
-    $("#card-title").focus({ preventScroll: true });
-  }
-  // ---------- sound: browsers allow audio only after a gesture, so it all starts on the door click ----------
-  // Music: "Heroic Age" Kevin MacLeod (incompetech.com), CC BY 4.0. Door SFX synthesized (tools: ffmpeg).
-  const sfx = n => Object.assign(new Audio(`audio/${n}.mp3`), { preload: "auto" });
-  const amb = sfx("ambient"), creak = sfx("creak"), whoosh = sfx("open");
-  amb.loop = true; amb.volume = 0;
-  creak.volume = 0.8; whoosh.volume = 1;
-  whoosh.preservesPitch = false; whoosh.playbackRate = 1.35; // pitched up for the climax
-  const mute = $("#mute");
-  mute.addEventListener("click", e => {
-    e.stopPropagation();
-    const m = !amb.muted;
-    [amb, creak, whoosh].forEach(a => a.muted = m);
-    mute.setAttribute("aria-pressed", m);
-    mute.textContent = m ? "🔇" : "🔊";
-  });
-  function playSound() {
-    mute.hidden = false;
-    creak.play().catch(() => {});
-    setTimeout(() => whoosh.play().catch(() => {}), 700);
-    amb.play().then(() => {
-      const t0 = performance.now();
-      const fade = () => { const k = Math.min(1, (performance.now() - t0) / 3000); amb.volume = 0.25 * k; if (k < 1) requestAnimationFrame(fade); };
-      fade();
-    }).catch(() => {});
-  }
   function open() {
     if (body.classList.contains("open")) return;
     body.classList.add("open");
-    playSound();
-    if (REDUCE) {
-      stage.style.backgroundImage = `url(video/walk-${o}-last.jpg)`;
-      intro.hidden = walk.hidden = true;
-      showCard();
-      return;
-    }
-    walk.addEventListener("playing", () => { intro.hidden = true; }, { once: true });
-    walk.addEventListener("timeupdate", () => { if (walk.currentTime >= CARD_AT) showCard(); });
-    walk.addEventListener("ended", showCard, { once: true });
-    walk.play().catch(() => { stage.style.backgroundImage = `url(video/walk-${o}-last.jpg)`; intro.hidden = walk.hidden = true; showCard(); });
+    if (AGM.live) AGM.onOpen(); else AGM.showCard();
   }
-  $("#enter").addEventListener("click", open);
-  stage.addEventListener("click", open);
+  const enter = $("#enter");
+  enter.addEventListener("click", open);
+  $("#gl").addEventListener("click", open);
+  // hovering the title nudges the door: feedback that it is the way in
+  const nudge = (v) => () => { AGM.hover = v; AGM.kick(); };
+  if (matchMedia("(hover: hover)").matches) {
+    enter.addEventListener("pointerenter", nudge(1));
+    enter.addEventListener("pointerleave", nudge(0));
+  }
+  enter.addEventListener("focus", nudge(1));
+  enter.addEventListener("blur", nudge(0));
 })();
+</script>
+
+<script type="module">
+// The live scene: three.js rasterises it, and the lighting comes from lightmaps that tools/bake.mjs
+// path-traced from the same scene (scene.js). Everything is drawn at the device's native resolution.
+import * as THREE from "three";
+import { EffectComposer } from "three/addons/postprocessing/EffectComposer.js";
+import { RenderPass } from "three/addons/postprocessing/RenderPass.js";
+import { UnrealBloomPass } from "three/addons/postprocessing/UnrealBloomPass.js";
+import { ShaderPass } from "three/addons/postprocessing/ShaderPass.js";
+import { Reflector } from "three/addons/objects/Reflector.js";
+import * as S from "./scene.js";
+
+const AGM = window.AGM, body = document.body;
+const { STILL, REDUCE } = AGM;
+
+try { await main(); } catch (e) { AGM.fail(e); }
+
+async function main() {
+  const canvas = document.getElementById("gl");
+  if (!canvas.getContext("webgl2")) throw new Error("no WebGL2");
+
+  // weak-device tier: phones and low core/memory counts
+  let raf = 0, lastT = 0, frames = 0, slow = 0, drops = 0;
+  const LOW = matchMedia("(pointer: coarse)").matches || (navigator.hardwareConcurrency || 8) <= 4 || (navigator.deviceMemory || 8) <= 4;
+  let pr = Math.min(devicePixelRatio || 1, 2);
+
+  const renderer = new THREE.WebGLRenderer({ canvas, antialias: false, alpha: false, powerPreference: "high-performance" });
+  renderer.toneMapping = THREE.NoToneMapping;
+
+  // ---------- shared lighting uniforms ----------
+  const v3 = (a) => new THREE.Vector3(...a);
+  const rgb = (a) => new THREE.Color().setRGB(...a); // linear
+  const navyTex = new THREE.DataTexture(new Uint8Array([7, 26, 58, 255]), 1, 1);
+  navyTex.colorSpace = THREE.SRGBColorSpace; navyTex.needsUpdate = true;
+  const U = {
+    lmA: { value: null }, lmB: { value: null }, lmT: { value: 0 },
+    lmK: { value: S.LM_K }, atlas: { value: new THREE.Vector2(...S.ATLAS) }, pics: { value: navyTex },
+  };
+  const region = (name) => {
+    const r = S.REGIONS[name];
+    return { rO: { value: v3(r.o) }, rU: { value: v3(r.u) }, rV: { value: v3(r.v) }, rRect: { value: new THREE.Vector4(...r.rect) } };
+  };
+  // irradiance at p from the region's lightmap, blended between the two baked door angles
+  const LM = /* glsl */ `
+    uniform sampler2D lmA, lmB; uniform float lmT, lmK; uniform vec2 atlas;
+    uniform vec3 rO, rU, rV; uniform vec4 rRect;
+    vec3 dec(vec3 y){ vec3 x=y*y; return lmK*x/max(1.-x,1e-3); }
+    vec3 irr(vec3 p){
+      vec3 d=p-rO;
+      vec2 st=vec2(dot(d,rU)/dot(rU,rU), dot(d,rV)/dot(rV,rV));
+      vec2 uv=clamp(rRect.xy+st*rRect.zw, rRect.xy+.5, rRect.xy+rRect.zw-.5)/atlas;
+      return mix(dec(texture2D(lmA,uv).rgb), dec(texture2D(lmB,uv).rgb), lmT);
+    }`;
+  const bakedVS = /* glsl */ `
+    varying vec3 vP; varying vec2 vUv;
+    void main(){ vP=position; vUv=uv; gl_Position=projectionMatrix*modelViewMatrix*vec4(position,1.); }`;
+  const bakedFS = LM + /* glsl */ `
+    uniform vec3 color; uniform sampler2D pics; uniform float useMap;
+    varying vec3 vP; varying vec2 vUv;
+    void main(){
+      vec3 a=color; if(useMap>.5) a*=texture2D(pics,vUv).rgb;
+      gl_FragColor=vec4(a*irr(vP),1.);
+    }`;
+  // a diffuse surface lit by its baked region (geometry is built in world / door-local space, untransformed)
+  const baked = (name, color, map = false) => new THREE.ShaderMaterial({
+    uniforms: { ...U, ...region(name), color: { value: rgb(color) }, useMap: { value: map ? 1 : 0 } },
+    vertexShader: bakedVS, fragmentShader: bakedFS,
+  });
+  const glow = (color) => new THREE.ShaderMaterial({
+    uniforms: { color: { value: rgb(color) } },
+    vertexShader: `void main(){
+      #ifdef USE_INSTANCING
+        gl_Position=projectionMatrix*modelViewMatrix*instanceMatrix*vec4(position,1.);
+      #else
+        gl_Position=projectionMatrix*modelViewMatrix*vec4(position,1.);
+      #endif
+    }`,
+    fragmentShader: `uniform vec3 color; void main(){ gl_FragColor=vec4(color,1.); }`,
+  });
+
+  // albedos (linear), as in the path tracer. Glossy surfaces get a factor for what their reflections added
+  // there: the gold frames and handle are metal mirroring a dark room (darker), the door and frame lacquered.
+  const sc = (a, k) => a.map((x) => x * k);
+  const FLOOR = [0.10, 0.12, 0.16], WALL1 = [0.06, 0.08, 0.12], WALL2 = [0.09, 0.11, 0.17];
+  const FRAME = sc([0.05, 0.07, 0.11], 1.6), LEAF = [0.04, 0.065, 0.13], PAPER = sc([0.82, 0.89, 1], 0.7), PHOTO = [0.9, 0.9, 0.9];
+  const CEIL = [0.09, 0.13, 0.26], BULB = sc([1, 0.74, 0.42], 6); // white-hot after tone mapping; brighter only makes bloom blocky
+
+  // ---------- photo atlas: 5 x 7 cells, sharper on desktop ----------
+  const [CW, CH] = LOW ? [512, 340] : [768, 512];
+  const AWp = CW * 5, AHp = CH * 6;
+  const cellUV = (geo, idx, ar) => {
+    const uv = geo.attributes.uv;
+    for (let i = 0; i < uv.count; i++) {
+      let s = uv.getX(i) - 0.5, t = uv.getY(i) - 0.5;
+      if (ar < 1.5) s *= ar / 1.5; else t *= 1.5 / ar;    // centre-crop to the print's aspect
+      s += 0.5; t += 0.5;
+      const col = idx % 5, row = (idx / 5) | 0;
+      uv.setXY(i, (col * CW + 1 + s * (CW - 2)) / AWp, 1 - (row * CH + 1 + (1 - t) * (CH - 2)) / AHp);
+    }
+    return geo;
+  };
+  Promise.all(S.PICS.map((s) => new Promise((ok, no) => { const im = new Image(); im.onload = () => ok(im); im.onerror = no; im.src = `img/${s}.jpg`; })))
+    .then((ims) => {
+      const c = document.createElement("canvas");
+      c.width = AWp; c.height = AHp;
+      const x = c.getContext("2d");
+      x.imageSmoothingQuality = "high";
+      ims.forEach((im, i) => {
+        const s = Math.max(CW / im.width, CH / im.height), sw = CW / s, sh = CH / s;
+        x.drawImage(im, (im.width - sw) / 2, (im.height - sh) / 2, sw, sh, (i % 5) * CW, ((i / 5) | 0) * CH, CW, CH);
+      });
+      const t = new THREE.CanvasTexture(c);
+      t.colorSpace = THREE.SRGBColorSpace;
+      t.anisotropy = renderer.capabilities.getMaxAnisotropy();
+      U.pics.value = t;
+      if (AGM.live) kick(); // otherwise the first frame picks it up
+    })
+    .catch((e) => console.warn("photos unavailable", e));
+
+  // ---------- scene ----------
+  const scene = new THREE.Scene();
+  scene.background = rgb([0.0126, 0.0618, 0.2538]); // the dark space beyond the first room
+  const add = (geo, mat, parent = scene) => { const m = new THREE.Mesh(geo, mat); m.matrixAutoUpdate = false; parent.add(m); return m; };
+  const box = (lo, hi) => new THREE.BoxGeometry(hi[0] - lo[0], hi[1] - lo[1], hi[2] - lo[2])
+    .translate((lo[0] + hi[0]) / 2, (lo[1] + hi[1]) / 2, (lo[2] + hi[2]) / 2);
+  const rect = (x0, x1, y0, y1, z) => new THREE.PlaneGeometry(x1 - x0, y1 - y0).translate((x0 + x1) / 2, (y0 + y1) / 2, z);
+  const { HW, HH, FW, FH, FD, BZ, SX, CY } = S;
+
+  // front wall (z=0) around the doorway
+  const mWall1 = baked("front", WALL1);
+  add(rect(-60, -FW, 0, 40, 0), mWall1);
+  add(rect(FW, 60, 0, 40, 0), mWall1);
+  add(rect(-FW, FW, FH, 40, 0), mWall1);
+  // door frame: the inner faces of the opening have their own regions (box faces: +x -x +y -y +z -z)
+  const mFrame = baked("front", FRAME);
+  add(box([-FW, 0, -FD], [-HW, FH, FD]), [baked("jambL", FRAME), mFrame, mFrame, mFrame, mFrame, mFrame]);
+  add(box([HW, 0, -FD], [FW, FH, FD]), [mFrame, baked("jambR", FRAME), mFrame, mFrame, mFrame, mFrame]);
+  add(box([-HW, HH, -FD], [HW, FH, FD]), [mFrame, mFrame, mFrame, baked("lintel", FRAME), mFrame, mFrame]);
+  // four framed photos under the gallery spots
+  const mGold = baked("front", [0.05, 0.07, 0.065]), mPhoto1 = baked("front", PHOTO, true);
+  S.WALLP.forEach(([x, y], i) => {
+    add(box([x - S.PH[0], y - S.PH[1], 0], [x + S.PH[0], y + S.PH[1], 0.035]), mGold);
+    add(cellUV(new THREE.PlaneGeometry(2 * (S.PH[0] - 0.025), 2 * (S.PH[1] - 0.025)), i, 1.5).translate(x, y, 0.0356), mPhoto1);
+  });
+
+  // room 2: memory wall, side walls, glowing ceiling
+  add(rect(-SX, SX, 0, CY, BZ), baked("mem", WALL2));
+  add(new THREE.PlaneGeometry(-BZ, CY).rotateY(Math.PI / 2).translate(-SX, CY / 2, BZ / 2), baked("sideL", WALL2));
+  add(new THREE.PlaneGeometry(-BZ, CY).rotateY(-Math.PI / 2).translate(SX, CY / 2, BZ / 2), baked("sideR", WALL2));
+  add(new THREE.PlaneGeometry(2 * SX, -BZ).rotateX(Math.PI / 2).translate(0, CY, BZ / 2), glow(CEIL));
+  // memory-wall prints: paper card, photo inset by the border
+  const mPaper = baked("mem", PAPER), mPhoto2 = baked("mem", PHOTO, true);
+  for (let i = 0; i < S.NM; i++) {
+    const [x, y, z, r] = S.memP.slice(i * 4, i * 4 + 4), [hw, hh, b, idx] = S.memS.slice(i * 4, i * 4 + 4);
+    add(new THREE.BoxGeometry(2 * hw, 2 * hh, 0.004).rotateZ(r).translate(x, y, z), mPaper);
+    const iw = hw - b, ih = hh - b;
+    add(cellUV(new THREE.PlaneGeometry(2 * iw, 2 * ih), idx, iw / ih).rotateZ(r).translate(x, y, z + 0.0021), mPhoto2);
+  }
+  // fairy lights
+  const bulbGeo = new THREE.SphereGeometry(S.BR, 10, 6), mBulb = glow(BULB), m4 = new THREE.Matrix4();
+  const wallLights = new THREE.InstancedMesh(bulbGeo, mBulb, S.wallBulbs.length);
+  S.wallBulbs.forEach((p, i) => wallLights.setMatrixAt(i, m4.makeTranslation(...p)));
+  wallLights.matrixAutoUpdate = false;
+  scene.add(wallLights);
+
+  // the door: a group rotating about the hinge; its children are in door-local space
+  const leaf = new THREE.Group();
+  leaf.position.set(...S.HINGE);
+  scene.add(leaf);
+  const mLeafF = baked("doorF", LEAF), mLeafB = baked("doorB", LEAF), mHandle = baked("doorF", [0.06, 0.085, 0.08]);
+  // the leaf marks the stencil so the doorway glow (drawn later) only shows through the gap, never over the door
+  for (const m of [mLeafF, mLeafB, mHandle]) Object.assign(m, { stencilWrite: true, stencilRef: 1, stencilZPass: THREE.ReplaceStencilOp });
+  add(box([0.012, 0.008, -0.045], [0.988, 2.09, 0]), [mLeafF, mLeafF, mLeafF, mLeafF, mLeafF, mLeafB], leaf);
+  add(box([0.13, 1.2, 0], [0.87, 1.96, 0.008]), mLeafF, leaf);
+  add(box([0.13, 0.16, 0], [0.87, 1.04, 0.008]), mLeafF, leaf);
+  add(box([0.875, 0.97, 0], [0.915, 1.11, 0.016]), mHandle, leaf);
+  add(box([0.89, 1.03, 0.016], [0.905, 1.045, 0.036]), mHandle, leaf);
+  add(box([0.75, 1.026, 0.036], [0.915, 1.05, 0.052]), mHandle, leaf);
+  const doorLights = new THREE.InstancedMesh(bulbGeo, mBulb, S.doorBulbs.length);
+  S.doorBulbs.forEach(([x, y], i) => doorLights.setMatrixAt(i, m4.makeTranslation(x, y, S.DBZ)));
+  doorLights.matrixAutoUpdate = false;
+  leaf.add(doorLights);
+
+  // glossy floor: diffuse from the lightmap plus a live planar reflection, mixed by Fresnel (f0 = 0.04)
+  const floor = new Reflector(new THREE.PlaneGeometry(120, 120), {
+    textureWidth: 2, textureHeight: 2, clipBias: 0.003, multisample: LOW ? 0 : 4,
+    shader: {
+      name: "Floor",
+      uniforms: { color: { value: null }, tDiffuse: { value: null }, textureMatrix: { value: null } },
+      vertexShader: /* glsl */ `
+        uniform mat4 textureMatrix; varying vec4 vR; varying vec3 vW;
+        void main(){
+          vR=textureMatrix*vec4(position,1.); vW=(modelMatrix*vec4(position,1.)).xyz;
+          gl_Position=projectionMatrix*modelViewMatrix*vec4(position,1.);
+        }`,
+      fragmentShader: LM + /* glsl */ `
+        uniform sampler2D tDiffuse; uniform vec3 color; varying vec4 vR; varying vec3 vW;
+        void main(){
+          vec3 V=normalize(cameraPosition-vW);
+          float F=.04+.96*pow(1.-max(V.y,0.),5.);
+          vec2 uv=vR.xy/vR.w, e=1.5/vec2(textureSize(tDiffuse,0));
+          vec3 r=texture2D(tDiffuse,uv).rgb*.4
+            +(texture2D(tDiffuse,uv+vec2(e.x,0)).rgb+texture2D(tDiffuse,uv-vec2(e.x,0)).rgb
+             +texture2D(tDiffuse,uv+vec2(0,e.y)).rgb+texture2D(tDiffuse,uv-vec2(0,e.y)).rgb)*.15;
+          gl_FragColor=vec4((1.-F)*color*irr(vW)+F*min(r,vec3(4.)),1.);
+        }`,
+    },
+  });
+  Object.assign(floor.material.uniforms, U, region("floor"));
+  floor.material.uniforms.color.value = rgb(FLOOR);
+  floor.getRenderTarget().stencilBuffer = true; // the doorway glow's mask must work in the reflection too
+  floor.rotation.x = -Math.PI / 2;
+  floor.position.set(0, 0, BZ + 60);
+  scene.add(floor);
+
+  // blue-and-gold glow inside the doorway, seen through the gap while the door is ajar (gold at the rim)
+  const glowMat = new THREE.ShaderMaterial({
+    uniforms: { uI: { value: 0 } },
+    transparent: true, depthWrite: false, blending: THREE.AdditiveBlending,
+    stencilWrite: true, stencilRef: 1, stencilFunc: THREE.NotEqualStencilFunc,
+    vertexShader: `varying vec2 vUv; void main(){ vUv=uv; gl_Position=projectionMatrix*modelViewMatrix*vec4(position,1.); }`,
+    fragmentShader: /* glsl */ `
+      uniform float uI; varying vec2 vUv;
+      void main(){
+        vec2 m=vec2(${2 * HW},${HH}), p=vUv*m;
+        float e=min(min(p.x,m.x-p.x),min(p.y,m.y-p.y)), rim=exp(-e/.07);
+        vec3 c=vec3(.35,.62,1.)*(.45+.55*vUv.y)*.3 + vec3(1.,.62,.25)*rim*.7;
+        gl_FragColor=vec4(c*uI,1.);
+      }`,
+  });
+  add(rect(-HW, HW, 0, HH, -FD - 0.002), glowMat);
+
+  // ---------- post: bloom, then exposure, ACES, vignette, gamma, dither (as the path tracer did) ----------
+  const camera = new THREE.PerspectiveCamera(36, 1, 0.05, 120);
+  const target = new THREE.WebGLRenderTarget(2, 2, { type: THREE.HalfFloatType, samples: LOW ? 2 : 4, stencilBuffer: true });
+  const composer = new EffectComposer(renderer, target);
+  composer.addPass(new RenderPass(scene, camera));
+  const bloom = new UnrealBloomPass(new THREE.Vector2(2, 2), 0.3, 0, 0.45);
+  composer.addPass(bloom);
+  const fin = new ShaderPass({
+    uniforms: { tDiffuse: { value: null }, uExp: { value: 1.5 } },
+    vertexShader: `varying vec2 vUv; void main(){ vUv=uv; gl_Position=projectionMatrix*modelViewMatrix*vec4(position,1.); }`,
+    fragmentShader: /* glsl */ `
+      uniform sampler2D tDiffuse; uniform float uExp; varying vec2 vUv;
+      vec3 aces(vec3 x){ return clamp((x*(2.51*x+.03))/(x*(2.43*x+.59)+.14),0.,1.); }
+      void main(){
+        vec3 c=aces(texture2D(tDiffuse,vUv).rgb*uExp);
+        c*=mix(1.,.7,smoothstep(.35,1.15,length((vUv-.5)*vec2(1.,.85))*1.4));
+        c=pow(c,vec3(1./2.2));
+        c+=(fract(sin(dot(gl_FragCoord.xy,vec2(12.9898,78.233)))*43758.5453)-.5)/255.;
+        gl_FragColor=vec4(c,1.);
+      }`,
+  });
+  composer.addPass(fin);
+
+  let aspect = 1;
+  function resize() {
+    const w = innerWidth, h = innerHeight;
+    aspect = w / h;
+    renderer.setPixelRatio(pr);
+    renderer.setSize(w, h, false);
+    composer.setPixelRatio(pr);
+    composer.setSize(w, h);
+    const rs = LOW ? 0.4 : 0.5;
+    floor.getRenderTarget().setSize(Math.max(2, Math.round(w * pr * rs)), Math.max(2, Math.round(h * pr * rs)));
+    camera.aspect = aspect;
+    camera.fov = aspect < 0.8 ? 40 : 36;
+    camera.updateProjectionMatrix();
+    kick();
+  }
+
+  // ---------- lightmaps: all door angles, before the first frame ----------
+  const loader = new THREE.TextureLoader();
+  const lms = await Promise.all(S.KEYS.map((_, i) => loader.loadAsync(S.lmFile(i)).then((t) => {
+    t.flipY = false; t.generateMipmaps = false;
+    t.minFilter = t.magFilter = THREE.LinearFilter;
+    t.colorSpace = THREE.NoColorSpace;
+    return t;
+  })));
+  function setDoor(a) {
+    leaf.rotation.y = a;
+    let k = 0;
+    while (k < S.KEYS.length - 2 && a > S.KEYS[k + 1]) k++;
+    U.lmA.value = lms[k]; U.lmB.value = lms[k + 1];
+    U.lmT.value = Math.min(1, Math.max(0, (a - S.KEYS[k]) / (S.KEYS[k + 1] - S.KEYS[k])));
+  }
+
+  // ---------- camera choreography (same moves as the path-traced cut) ----------
+  const A0 = S.A0, A1 = S.A1, DUR = 3.4, HOLD = 1.5, EXP2 = 1.9, INTRO = STILL || REDUCE ? 0 : 3;
+  const cl = (x) => Math.min(1, Math.max(0, x));
+  const mix = (a, b, k) => a + (b - a) * k;
+  const ease = (x) => (x < 0.5 ? 4 * x * x * x : 1 - Math.pow(-2 * x + 2, 3) / 2);
+  let door = 0, tLoad = 0, t0 = 0, d0 = A0, hoverV = 0, exp = 1.5;
+  // desktop: the camera leans a touch toward the pointer, so the room reads as live,
+  // and the door nudges open with a "Click to open" prompt when the pointer comes near it
+  const FINE = matchMedia("(hover: hover) and (pointer: fine)").matches;
+  let ptX = 0, ptY = 0, ptXV = 0, ptYV = 0, mx = -1e4, my = -1e4, nearDoor = 0, hoverT = 0, glowK = 1;
+  if (FINE && !STILL)
+    addEventListener("pointermove", (e) => {
+      mx = e.clientX; my = e.clientY;
+      if (!REDUCE) { ptX = mx / innerWidth * 2 - 1; ptY = my / innerHeight * 2 - 1; }
+      kick();
+    }, { passive: true });
+  const hint = document.querySelector(".hint");
+  hint.textContent = FINE ? "Click to open" : "Tap to open";
+  const pv = new THREE.Vector3();
+  const toScreen = (x, y, z) => { pv.set(x, y, z).project(camera); return [(pv.x + 1) / 2 * innerWidth, (1 - pv.y) / 2 * innerHeight]; };
+  function placeHint(now) {
+    if (body.classList.contains("open")) { nearDoor = 0; return; }
+    const [x0, y1] = toScreen(-HW, 0, 0), [x1, y0] = toScreen(HW, HH, 0), pad = 48;
+    nearDoor = +(mx > x0 - pad && mx < x1 + pad && my > y0 - pad && my < y1 + pad);
+    const introDone = (now - tLoad) / 1000 > INTRO + 0.4;
+    hint.classList.toggle("on", introDone && (FINE ? !!nearDoor : true));
+    const [hx, hy] = toScreen(0, 1.15, 0.1);
+    hint.style.transform = `translate(${hx.toFixed(1)}px, ${hy.toFixed(1)}px) translate(-50%, -50%)`;
+  }
+
+  // returns true while anything moves
+  function pose(now) {
+    const portrait = aspect < 0.8;
+    const z0 = 4.3 * (portrait ? Math.sqrt(0.8 / aspect) : 1);
+    const ly = portrait ? 0.72 : 0.98; // portrait: lift the door above the stacked text
+    const ti = INTRO ? (now - tLoad) / 1000 : 1e9;
+    const k0 = ease(cl(ti / (INTRO || 1)));
+    // intro: start wide on the photo wall (much wider on phones), dolly in while the shut door eases ajar
+    let p = [0, mix(portrait ? 1.7 : 1.45, 1.25, k0), mix(z0 * (portrait ? 1.9 : 1.35), z0, k0)];
+    let tg = [0, ly, 0], lean = 1;
+    glowK = 1;
+    exp = 1.5;
+    door = A0 * ease(cl((ti - 0.8) / 1.8)) + 0.12 * hoverV;
+    let moving = ti < INTRO + 0.6 || Math.abs(hoverT - hoverV) > 0.002; // +0.6: lets the tap hint appear
+    if (t0) {
+      // walk through into the second room and settle facing the memory wall; phones get an extra
+      // slow push-in (HOLD) so the wall is seen before the card covers most of the screen
+      const s = (now - t0) / 1000, k = ease(cl((s - 0.6) / 2.6)), hold = portrait ? HOLD : 0;
+      const drift = portrait ? 0.35 * ease(cl((s - DUR) / HOLD)) : 0;
+      door = mix(d0, A1, ease(cl(s / 1.8)));
+      p = [0, mix(p[1], 1.35, k), mix(p[2], portrait ? -0.3 : -0.4, k) - drift];
+      tg = [0, mix(ly, 1.45, k), mix(0, -4.5, k)];
+      exp = mix(1.5, EXP2, k);
+      lean = 1 - k;
+      glowK = 1 - ease(cl(s / 1.4));
+      moving = s < DUR + hold;
+      if (s >= DUR + hold - 0.9 && !body.classList.contains("show")) AGM.showCard();
+    }
+    p[0] += ptXV * 0.18 * lean; p[1] -= ptYV * 0.08 * lean;
+    camera.position.set(...p);
+    camera.lookAt(...tg);
+    return moving || Math.abs(ptX - ptXV) + Math.abs(ptY - ptYV) > 0.001;
+  }
+
+  // ---------- loop: draws only while something moves ----------
+  function frame(now) {
+    raf = 0;
+    const dt = lastT ? Math.min(0.1, (now - lastT) / 1000) : 0;
+    lastT = now;
+    const f = 1 - Math.exp(-dt * 5);
+    hoverT = Math.max(AGM.hover, nearDoor);
+    hoverV += (hoverT - hoverV) * f;
+    ptXV += (ptX - ptXV) * f * 0.6; ptYV += (ptY - ptYV) * f * 0.6;
+    const moving = pose(now);
+    setDoor(door);
+    glowMat.uniforms.uI.value = glowK * THREE.MathUtils.smoothstep(door, 0.03, 0.22);
+    placeHint(now);
+    fin.uniforms.uExp.value = exp;
+    composer.render();
+    // adaptive sharpness: if frames run slow while moving, step the pixel ratio down (at most twice)
+    if (moving && dt && !STILL) {
+      frames++; if (dt > 0.026) slow++;
+      if (frames >= 40) {
+        if (slow > 24 && drops < 2 && pr > 1) { pr = Math.max(1, pr * 0.75); drops++; resize(); }
+        frames = slow = 0;
+      }
+    }
+    if (moving) raf = requestAnimationFrame(frame);
+    else { lastT = 0; if (STILL) document.title = "ready"; }
+  }
+  function kick() { if (!raf) raf = requestAnimationFrame(frame); }
+
+  addEventListener("resize", resize);
+  resize();
+  AGM.kick = kick;
+  AGM.onOpen = () => {
+    d0 = door;
+    t0 = performance.now() - (REDUCE ? DUR * 1000 : 0);
+    kick();
+  };
+  if (body.classList.contains("open")) return; // the card was opened from the fallback meanwhile
+  AGM.live = true;
+  tLoad = performance.now();
+  body.classList.remove("nogl");
+  body.classList.add("ready");
+  kick();
+}
 </script>
 </body>
 </html>

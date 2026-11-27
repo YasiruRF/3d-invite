@@ -228,6 +228,23 @@
     .rule { margin-block: 6px; }
     .facts { margin-top: 10px; padding-block: 8px; }
   }
+  /* phones: a compact programme so the back fits on one screen */
+  @media (max-width: 520px), (max-height: 720px) {
+    .back { padding: 18px 18px 12px; }
+    .card h2.agenda-title { font-size: 19px; }
+    .back .rule { margin-block: 2px; }
+    .grp { padding: 3px 0 1px; }
+    .grp h3 { font-size: 11px; margin: 0 0 1px; }
+    .grp li { grid-template-columns: 2.9em 1fr; gap: 4px; font-size: 13.5px; line-height: 1.16; }
+    .grp time { font-size: 10.5px; line-height: 1.5; }
+    .back .flip-hint { margin-top: 6px; padding: 5px 10px; }
+  }
+  @media (max-height: 600px) {
+    .card-wrap { padding-block: max(8px, env(safe-area-inset-top)) max(8px, env(safe-area-inset-bottom)); }
+    .back { padding-block: 16px 8px; }
+    .grp li { font-size: 13px; line-height: 1.12; }
+    .back .flip-hint { margin-top: 2px; }
+  }
   /* reduced motion: cross-fade between the faces instead of flipping */
   @media (prefers-reduced-motion: reduce) {
     .stage, .front > :not(.corner) { transform: none !important; }
